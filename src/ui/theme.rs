@@ -291,6 +291,46 @@ pub fn draw_theme_icon(painter: &Painter, c: Pos2, mode: ThemeMode, color: Color
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WindowControlIcon {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+pub fn draw_window_control_icon(
+    painter: &Painter,
+    c: Pos2,
+    kind: WindowControlIcon,
+    color: Color32,
+) {
+    match kind {
+        WindowControlIcon::Minimize => {
+            let stroke = Stroke::new(1.4_f32, color);
+            painter.line_segment([c + Vec2::new(-5.0, 0.5), c + Vec2::new(5.0, 0.5)], stroke);
+        }
+        WindowControlIcon::Maximize => {
+            let stroke = Stroke::new(1.3_f32, color);
+            let rect = egui::Rect::from_center_size(c, Vec2::splat(9.0));
+            painter.rect_stroke(rect, Rounding::same(1.5), stroke);
+        }
+        WindowControlIcon::Restore => {
+            let stroke = Stroke::new(1.3_f32, color);
+            let back = egui::Rect::from_center_size(c + Vec2::new(1.5, -1.5), Vec2::splat(7.0));
+            painter.line_segment([back.left_top(), back.right_top()], stroke);
+            painter.line_segment([back.right_top(), back.right_bottom()], stroke);
+            let front = egui::Rect::from_center_size(c + Vec2::new(-1.5, 1.5), Vec2::splat(7.0));
+            painter.rect_stroke(front, Rounding::same(1.0), stroke);
+        }
+        WindowControlIcon::Close => {
+            let stroke = Stroke::new(1.45_f32, color);
+            painter.line_segment([c + Vec2::new(-4.5, -4.5), c + Vec2::new(4.5, 4.5)], stroke);
+            painter.line_segment([c + Vec2::new(4.5, -4.5), c + Vec2::new(-4.5, 4.5)], stroke);
+        }
+    }
+}
+
 pub fn draw_nav_icon(painter: &Painter, c: Pos2, tab: Tab, color: Color32) {
     let stroke = Stroke::new(1.5_f32, color);
     match tab {

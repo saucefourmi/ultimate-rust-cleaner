@@ -30,7 +30,8 @@ fn load_window_icon() -> Option<Arc<egui::IconData>> {
 fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1180.0, 740.0])
-        .with_min_inner_size([920.0, 600.0]);
+        .with_min_inner_size([920.0, 600.0])
+        .with_decorations(false);
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(icon);
     }
