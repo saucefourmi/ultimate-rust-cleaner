@@ -1,0 +1,919 @@
+mod dashboard;
+mod disk_chart;
+mod organize_view;
+mod results;
+mod settings_view;
+mod similar_view;
+mod theme;
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use eframe::egui::{self, Color32, Rounding, Vec2};
+
+use crate::actions::{format_csv, perform_action};
+use crate::config::{
+    check_reminder_status, load_config, push_undo_batch, record_history_entry, save_config,
+};
+use crate::models::{
+    ActionKind, AppConfig, DashboardSummary, HistoryEntry, Item, ReminderStatus, ScanOptions,
+    SkippedEntry, TABS, Tab, ThemeMode, WorkerMsg, human_size, now_timestamp_string, now_unix_secs,
+    tab_meta,
+};
+use crate::organize::undo_organize_batch;
+use crate::scanners::{scan, scan_dashboard_summary};
+use crate::ui::dashboard::DashboardAction;
+use crate::ui::organize_view::{OrganizeAction, OrganizeParams, OrganizeViewState, show_organize};
+use crate::ui::results::{ResultsViewState, show_results, show_skipped_panel};
+use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
+use crate::ui::theme::{Palette, apply_theme, draw_nav_icon, pill, risk_badge};
+
+pub struct CleanerApp {
+    config: AppConfig,
+    tab: Tab,
+    folder: PathBuf,
+    items: Vec<Item>,
+    skipped: Vec<SkippedEntry>,
+    results_view: ResultsViewState,
+    similar_view: SimilarViewState,
+    organize_view: OrganizeViewState,
+    dashboard_summary: Option<DashboardSummary>,
+    receiver: Option<Receiver<WorkerMsg>>,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    progress_stage: String,
+    progress_scanned: usize,
+    progress_fraction: Option<f32>,
+    status: String,
+    confirm: Option<ActionKind>,
+    confirm_irreversible_ack: bool,
+    theme_applied: bool,
+}
+
+impl CleanerApp {
+    pub fn new() -> Self {
+        let (config, warning) = load_config();
+        let folder = config
+            .last_folder
+            .clone()
+            .filter(|p| p.exists())
+            .or_else(dirs::download_dir)
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let status = warning.unwrap_or_else(|| "Prêt. Cliquez sur « Analyser ».".into());
+        Self {
+            config,
+            tab: Tab::Dashboard,
+            folder,
+            items: Vec::new(),
+            skipped: Vec::new(),
+            results_view: ResultsViewState::default(),
+            similar_view: SimilarViewState::default(),
+            organize_view: OrganizeViewState::default(),
+            dashboard_summary: None,
+            receiver: None,
+            cancel_flag: None,
+            progress_stage: String::new(),
+            progress_scanned: 0,
+            progress_fraction: None,
+            status,
+            confirm: None,
+            confirm_irreversible_ack: false,
+            theme_applied: false,
+        }
+    }
+
+    fn persist_config(&mut self) {
+        self.config.last_folder = Some(self.folder.clone());
+        if let Err(err) = save_config(&self.config) {
+            self.status = format!("Sauvegarde des préférences impossible : {err}");
+        }
+    }
+
+    fn group_totals(&self) -> HashMap<usize, usize> {
+        let mut totals = HashMap::new();
+        for item in &self.items {
+            if let Some(gid) = item.group_id {
+                *totals.entry(gid).or_insert(0) += 1;
+            }
+        }
+        totals
+    }
+
+    fn spawn(
+        &mut self,
+        status: &str,
+        cancel: Option<Arc<AtomicBool>>,
+        job: impl FnOnce(Sender<WorkerMsg>) + Send + 'static,
+    ) {
+        let (sender, receiver) = channel();
+        self.receiver = Some(receiver);
+        self.cancel_flag = cancel;
+        self.progress_stage = status.into();
+        self.progress_scanned = 0;
+        self.progress_fraction = None;
+        self.status = status.into();
+        std::thread::spawn(move || job(sender));
+    }
+
+    fn start_dashboard_scan(&mut self) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_worker = Arc::clone(&cancel);
+        let excluded = self.config.excluded_dirs.clone();
+        self.spawn(
+            "Analyse du tableau de bord…",
+            Some(cancel),
+            move |sender| {
+                let summary = scan_dashboard_summary(
+                    &excluded,
+                    &cancel_worker,
+                    &mut |scanned, stage, frac| {
+                        let _ = sender.send(WorkerMsg::Progress {
+                            scanned,
+                            stage,
+                            fraction: frac,
+                        });
+                    },
+                );
+                let _ = sender.send(WorkerMsg::DashboardDone(summary));
+            },
+        );
+    }
+
+    fn start_scan(&mut self) {
+        if self.tab == Tab::Dashboard {
+            self.start_dashboard_scan();
+            return;
+        }
+        self.items.clear();
+        self.skipped.clear();
+        self.similar_view.clear_cache();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_worker = Arc::clone(&cancel);
+        let options = ScanOptions {
+            tab: self.tab,
+            folder: self.folder.clone(),
+            min_mb: self.config.min_mb,
+            days: self.config.days,
+            by_month: self.config.by_month,
+            similar_threshold: self.config.similar_threshold,
+            excluded_dirs: self.config.excluded_dirs.clone(),
+            custom_rules: self.config.custom_rules.clone(),
+        };
+        self.spawn("Analyse en cours…", Some(cancel), move |sender| {
+            let report = scan(&options, &cancel_worker, &mut |scanned, stage, fraction| {
+                let _ = sender.send(WorkerMsg::Progress {
+                    scanned,
+                    stage,
+                    fraction,
+                });
+            });
+            let _ = sender.send(WorkerMsg::ScanDone(report));
+        });
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = &self.receiver else {
+            return;
+        };
+        let mut finished = false;
+        loop {
+            match receiver.try_recv() {
+                Ok(WorkerMsg::Progress {
+                    scanned,
+                    stage,
+                    fraction,
+                }) => {
+                    self.progress_scanned = scanned;
+                    self.progress_stage = stage;
+                    self.progress_fraction = fraction;
+                }
+                Ok(WorkerMsg::DashboardDone(summary)) => {
+                    if summary.cancelled {
+                        self.status = "Analyse du tableau de bord annulée.".into();
+                    } else {
+                        self.status = format!(
+                            "Tableau de bord prêt — {} récupérable(s) sur {} disque(s).",
+                            human_size(summary.reclaimable_bytes),
+                            summary.disks.len()
+                        );
+                        self.dashboard_summary = Some(summary);
+                    }
+                    finished = true;
+                    break;
+                }
+                Ok(WorkerMsg::ScanDone(report)) => {
+                    if report.cancelled {
+                        self.status = format!(
+                            "Analyse annulée ({} élément(s) parcouru(s)).",
+                            report.scanned_count
+                        );
+                        self.items.clear();
+                        self.skipped = report.skipped;
+                    } else {
+                        let total: u64 = report.items.iter().map(|i| i.size).sum();
+                        let mut status =
+                            format!("{} élément(s), {}.", report.items.len(), human_size(total));
+                        if !report.skipped.is_empty() {
+                            status += &format!(
+                                " {} ignoré(s) (accès refusé ou verrouillé).",
+                                report.skipped.len()
+                            );
+                        }
+                        self.items = report.items;
+                        self.skipped = report.skipped;
+                        self.status = status;
+                    }
+                    finished = true;
+                    break;
+                }
+                Ok(WorkerMsg::ActionDone(report)) => {
+                    let removed: HashSet<PathBuf> = report.removed.into_iter().collect();
+                    self.items.retain(|i| !removed.contains(&i.path));
+                    if let Some(batch) = report.undo_batch {
+                        push_undo_batch(&mut self.config, batch);
+                    }
+                    if let Some(history) = report.replaced_undo_history {
+                        self.config.undo_history = history;
+                    }
+                    if (report.action_label == ActionKind::Trash.label()
+                        || report.action_label == ActionKind::EmptyBin.label())
+                        && (report.processed_count > 0 || report.skipped.is_empty())
+                    {
+                        self.config.last_cleanup_ts = Some(now_unix_secs());
+                        self.config.reminder.snoozed_until_ts = None;
+                    }
+                    record_history_entry(
+                        &mut self.config,
+                        HistoryEntry {
+                            timestamp: now_timestamp_string(),
+                            action: report.action_label,
+                            processed_count: report.processed_count,
+                            freed_bytes: report.freed_bytes,
+                            error_count: report.skipped.len(),
+                            details: report.status.clone(),
+                        },
+                    );
+                    self.skipped = report.skipped;
+                    self.status = report.status;
+                    self.persist_config();
+                    finished = true;
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(80));
+                    break;
+                }
+                Err(_) => {
+                    self.status = "Opération interrompue par une erreur.".into();
+                    finished = true;
+                    break;
+                }
+            }
+        }
+        if finished {
+            self.receiver = None;
+            self.cancel_flag = None;
+            self.progress_fraction = None;
+        }
+    }
+
+    fn export_csv(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name("rapport.csv")
+            .save_file()
+        {
+            let csv = format_csv(&self.items);
+            self.status = match fs::write(path, csv) {
+                Ok(()) => "Rapport exporté.".into(),
+                Err(e) => format!("Export impossible : {e}"),
+            };
+        }
+    }
+
+    fn switch_tab(&mut self, next: Tab) {
+        if self.tab != next {
+            self.tab = next;
+            self.items.clear();
+            self.skipped.clear();
+            self.similar_view.clear_cache();
+            self.results_view.search.clear();
+            self.results_view.filter = crate::models::FilterMode::All;
+            self.status = "Prêt.".into();
+        }
+    }
+
+    fn sidebar(
+        &mut self,
+        ctx: &egui::Context,
+        palette: &Palette,
+        enabled: bool,
+        reminder_due: bool,
+    ) {
+        egui::SidePanel::left("sidebar")
+            .resizable(false)
+            .exact_width(220.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.sidebar)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                    .inner_margin(egui::Margin::same(12.0)),
+            )
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("UltimateRustCleaner")
+                        .size(16.0)
+                        .strong()
+                        .color(palette.text),
+                );
+                ui.label(
+                    egui::RichText::new("Nettoyage local & sûr")
+                        .size(11.5)
+                        .color(palette.muted),
+                );
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(6.0);
+
+                ui.add_enabled_ui(enabled, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for meta in &TABS {
+                            let selected = self.tab == meta.tab;
+                            let (rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 30.0),
+                                egui::Sense::click(),
+                            );
+                            let bg = if selected {
+                                palette.accent_soft
+                            } else if resp.hovered() {
+                                palette.card
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            let fg = if selected {
+                                palette.accent
+                            } else {
+                                palette.text
+                            };
+                            ui.painter().rect_filled(rect, Rounding::same(7.0), bg);
+                            draw_nav_icon(
+                                ui.painter(),
+                                egui::Pos2::new(rect.left() + 16.0, rect.center().y),
+                                meta.tab,
+                                fg,
+                            );
+                            ui.painter().text(
+                                egui::Pos2::new(rect.left() + 34.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                meta.label,
+                                egui::FontId::proportional(13.5),
+                                fg,
+                            );
+                            if meta.tab == Tab::Dashboard && reminder_due {
+                                ui.painter().circle_filled(
+                                    egui::Pos2::new(rect.right() - 10.0, rect.center().y),
+                                    4.0,
+                                    palette.review,
+                                );
+                            }
+                            if resp.clicked() {
+                                self.switch_tab(meta.tab);
+                            }
+                            ui.add_space(2.0);
+                        }
+                    });
+                });
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    let toggle_label = match self.config.theme {
+                        ThemeMode::Dark => "Passer en thème clair",
+                        ThemeMode::Light => "Passer en thème sombre",
+                    };
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 30.0],
+                            egui::Button::new(toggle_label),
+                        )
+                        .clicked()
+                    {
+                        self.config.theme = match self.config.theme {
+                            ThemeMode::Dark => ThemeMode::Light,
+                            ThemeMode::Light => ThemeMode::Dark,
+                        };
+                        apply_theme(ctx, self.config.theme);
+                        self.persist_config();
+                    }
+                    ui.add_space(6.0);
+                    ui.separator();
+                });
+            });
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let tab = self.tab;
+        if !matches!(tab, Tab::Clean | Tab::Startup | Tab::Shred) {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Choisir un dossier").clicked()
+                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.folder = folder;
+                    self.items.clear();
+                    self.skipped.clear();
+                    self.persist_config();
+                }
+                ui.label(
+                    egui::RichText::new(self.folder.display().to_string()).color(palette.muted),
+                );
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            match tab {
+                Tab::SimilarPhotos => {
+                    ui.label("Sensibilité :");
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.config.similar_threshold, 0..=20)
+                                .text("diff. max"),
+                        )
+                        .on_hover_text("0 = quasi identiques, 10 = tolère plus de différences")
+                        .changed()
+                    {
+                        self.persist_config();
+                    }
+                }
+                Tab::Big => {
+                    ui.label("Taille minimale (Mo) :");
+                    if ui
+                        .add(egui::DragValue::new(&mut self.config.min_mb).range(1..=1_000_000))
+                        .changed()
+                    {
+                        self.persist_config();
+                    }
+                }
+                Tab::Old => {
+                    ui.label("Âge minimal (jours) :");
+                    if ui
+                        .add(egui::DragValue::new(&mut self.config.days).range(1..=20_000))
+                        .changed()
+                    {
+                        self.persist_config();
+                    }
+                }
+                Tab::Organize => {
+                    if ui
+                        .checkbox(&mut self.config.by_month, "Trier aussi par mois")
+                        .changed()
+                    {
+                        self.items.clear();
+                        self.persist_config();
+                    }
+                }
+                _ => {}
+            }
+            if tab == Tab::Shred {
+                if ui.button("Ajouter des fichiers").clicked() {
+                    for path in rfd::FileDialog::new().pick_files().unwrap_or_default() {
+                        if !self.items.iter().any(|i| i.path == path) {
+                            let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                            self.items.push(Item::new(path, size, "À détruire", true));
+                        }
+                    }
+                }
+            } else {
+                let analyze_btn = egui::Button::new(
+                    egui::RichText::new("Analyser")
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(palette.accent)
+                .rounding(Rounding::same(6.0));
+                if ui.add(analyze_btn).clicked() {
+                    self.start_scan();
+                }
+            }
+            if tab == Tab::Disk
+                && ui.button("Dossier parent").clicked()
+                && let Some(parent) = self.folder.parent().map(Path::to_path_buf)
+            {
+                self.folder = parent;
+                self.start_scan();
+            }
+            if tab == Tab::Organize
+                && !self.config.undo_history.is_empty()
+                && ui.button("Annuler le dernier rangement").clicked()
+                && let Some(batch) = self.config.undo_history.pop()
+            {
+                self.items.clear();
+                self.persist_config();
+                self.spawn("Annulation en cours…", None, move |sender| {
+                    let _ = sender.send(WorkerMsg::ActionDone(undo_organize_batch(batch)));
+                });
+            }
+            if tab == Tab::Clean && ui.button("Vider la corbeille").clicked() {
+                self.confirm = Some(ActionKind::EmptyBin);
+                self.confirm_irreversible_ack = false;
+            }
+        });
+        if !self.items.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                if tab != Tab::Startup {
+                    if ui.button("Tout décocher").clicked() {
+                        self.items.iter_mut().for_each(|i| i.checked = false);
+                    }
+                    if !matches!(tab, Tab::Duplicates | Tab::SimilarPhotos)
+                        && ui.button("Tout cocher").clicked()
+                    {
+                        self.items.iter_mut().for_each(|i| i.checked = true);
+                    }
+                    let (label, action) = match tab {
+                        Tab::Organize => ("Ranger la sélection", ActionKind::Organize),
+                        Tab::Shred => ("Détruire définitivement", ActionKind::Shred),
+                        _ => ("Mettre à la corbeille", ActionKind::Trash),
+                    };
+                    let selected = self.items.iter().any(|i| i.checked);
+                    let mut btn = egui::Button::new(label);
+                    if action == ActionKind::Shred && selected {
+                        btn = egui::Button::new(
+                            egui::RichText::new(label).color(Color32::WHITE).strong(),
+                        )
+                        .fill(palette.caution);
+                    }
+                    if ui.add_enabled(selected, btn).clicked() {
+                        self.confirm = Some(action);
+                        self.confirm_irreversible_ack = false;
+                    }
+                }
+                if ui.button("Exporter en CSV").clicked() {
+                    self.export_csv();
+                }
+            });
+        }
+    }
+
+    fn confirmation(&mut self, ctx: &egui::Context, palette: &Palette) {
+        let Some(action) = self.confirm else { return };
+        let count = self.items.iter().filter(|i| i.checked).count();
+        let size: u64 = self
+            .items
+            .iter()
+            .filter(|i| i.checked)
+            .map(|i| i.size)
+            .sum();
+        let preview_lines: Vec<String> = self
+            .items
+            .iter()
+            .filter(|i| i.checked)
+            .take(100)
+            .map(|item| {
+                if action == ActionKind::Organize
+                    && let Some(dest) = &item.target_preview
+                {
+                    let rel = dest
+                        .strip_prefix(&self.folder)
+                        .unwrap_or(dest.as_path())
+                        .display();
+                    let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+                    format!("• {name} → {rel}")
+                } else {
+                    format!("• {} ({})", item.path.display(), human_size(item.size))
+                }
+            })
+            .collect();
+        let question = match action {
+            ActionKind::Trash => format!(
+                "Mettre {count} élément(s) ({}) à la corbeille ?",
+                human_size(size)
+            ),
+            ActionKind::Organize => {
+                format!(
+                    "Déplacer {count} fichier(s) ({}) selon le classement ?",
+                    human_size(size)
+                )
+            }
+            ActionKind::Shred => format!(
+                "Détruire DÉFINITIVEMENT {count} fichier(s) ({}) ?",
+                human_size(size)
+            ),
+            ActionKind::EmptyBin => "Vider DÉFINITIVEMENT toute la corbeille Windows ?".into(),
+        };
+
+        let mut confirmed = false;
+        let mut cancelled = false;
+        egui::Window::new("Aperçu et confirmation")
+            .collapsible(false)
+            .resizable(false)
+            .default_width(520.0)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new(question).size(15.0).strong());
+                ui.add_space(4.0);
+                if action == ActionKind::Trash {
+                    pill(
+                        ui,
+                        "Sécurité : les éléments iront dans la corbeille (récupérables).",
+                        palette.safe,
+                        palette.safe_bg,
+                    );
+                } else if action.is_irreversible() {
+                    pill(
+                        ui,
+                        "Attention : action IRRÉVERSIBLE (pas de corbeille).",
+                        palette.caution,
+                        palette.caution_bg,
+                    );
+                }
+
+                if action != ActionKind::EmptyBin && !preview_lines.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Aperçu des éléments concernés :").color(palette.muted),
+                    );
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| {
+                            for line in &preview_lines {
+                                ui.label(line);
+                            }
+                            if count > 100 {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "… et {} autre(s) élément(s).",
+                                        count - 100
+                                    ))
+                                    .color(palette.muted),
+                                );
+                            }
+                        });
+                }
+
+                if action.is_irreversible() {
+                    ui.add_space(6.0);
+                    ui.checkbox(
+                        &mut self.confirm_irreversible_ack,
+                        "Je comprends que cette action est définitive et irréversible.",
+                    );
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Annuler").clicked() {
+                        cancelled = true;
+                    }
+                    let can_confirm = !action.is_irreversible() || self.confirm_irreversible_ack;
+                    let confirm_btn = if action.is_irreversible() {
+                        egui::Button::new(
+                            egui::RichText::new("Confirmer définitivement")
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(palette.caution)
+                    } else {
+                        egui::Button::new(
+                            egui::RichText::new("Confirmer")
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(palette.accent)
+                    };
+                    if ui.add_enabled(can_confirm, confirm_btn).clicked() {
+                        confirmed = true;
+                    }
+                });
+            });
+
+        if cancelled {
+            self.confirm = None;
+            self.confirm_irreversible_ack = false;
+        } else if confirmed {
+            self.confirm = None;
+            self.confirm_irreversible_ack = false;
+            let selected: Vec<Item> = self.items.iter().filter(|i| i.checked).cloned().collect();
+            let totals = self.group_totals();
+            let excluded = self.config.excluded_dirs.clone();
+            self.spawn("Opération en cours…", None, move |sender| {
+                let _ = sender.send(WorkerMsg::ActionDone(perform_action(
+                    action, selected, &totals, &excluded,
+                )));
+            });
+        }
+    }
+}
+
+impl eframe::App for CleanerApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.theme_applied {
+            apply_theme(ctx, self.config.theme);
+            self.theme_applied = true;
+        }
+        self.poll(ctx);
+        let palette = Palette::for_mode(self.config.theme);
+        let busy = self.receiver.is_some();
+        let enabled = !busy && self.confirm.is_none();
+        let reminder_status = check_reminder_status(&self.config, now_unix_secs());
+        let reminder_due = reminder_status != ReminderStatus::NotDue;
+
+        self.sidebar(ctx, &palette, enabled, reminder_due);
+
+        egui::TopBottomPanel::bottom("status")
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.sidebar)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                    .inner_margin(egui::Margin::symmetric(14.0, 8.0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if busy {
+                        ui.spinner();
+                        ui.label(format!(
+                            "{} ({} parcouru(s))",
+                            self.progress_stage, self.progress_scanned
+                        ));
+                        if let Some(frac) = self.progress_fraction {
+                            ui.add(
+                                egui::ProgressBar::new(frac)
+                                    .desired_width(160.0)
+                                    .fill(palette.accent),
+                            );
+                        }
+                        if let Some(flag) = &self.cancel_flag
+                            && ui.button("Annuler").clicked()
+                        {
+                            flag.store(true, Ordering::Relaxed);
+                            self.progress_stage = "Annulation demandée…".into();
+                        }
+                    } else {
+                        ui.label(&self.status);
+                    }
+                });
+                show_skipped_panel(ui, &palette, &self.skipped);
+            });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.bg)
+                    .inner_margin(egui::Margin::same(18.0)),
+            )
+            .show(ctx, |ui| {
+                if self.tab == Tab::Dashboard {
+                    let last = self.config.action_history.first();
+                    if let Some(act) = dashboard::show(
+                        ui,
+                        &palette,
+                        self.dashboard_summary.as_ref(),
+                        last,
+                        reminder_status,
+                        busy,
+                    ) {
+                        match act {
+                            DashboardAction::AnalyzeNow => self.start_dashboard_scan(),
+                            DashboardAction::OpenTab(tab) => self.switch_tab(tab),
+                            DashboardAction::SnoozeReminder => {
+                                self.config.reminder.snoozed_until_ts =
+                                    Some(now_unix_secs() + 3 * 86_400);
+                                self.persist_config();
+                                self.status = "Rappel reporté de 3 jours.".into();
+                            }
+                        }
+                    }
+                    return;
+                }
+
+                let meta = tab_meta(self.tab);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(meta.label).size(20.0).strong());
+                    risk_badge(ui, meta.risk, &palette);
+                });
+                ui.label(egui::RichText::new(meta.description).color(palette.muted));
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                if self.tab == Tab::Settings {
+                    if settings_view::show_settings(ui, &palette, &mut self.config) {
+                        self.persist_config();
+                    }
+                    return;
+                }
+
+                ui.add_enabled_ui(enabled, |ui| {
+                    if self.tab == Tab::Organize {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Choisir un dossier").clicked()
+                                && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                            {
+                                self.folder = folder;
+                                self.items.clear();
+                                self.skipped.clear();
+                                self.persist_config();
+                            }
+                            ui.label(
+                                egui::RichText::new(self.folder.display().to_string())
+                                    .color(palette.muted),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        let last_undo_ts =
+                            self.config.undo_history.last().map(|b| b.timestamp.clone());
+                        let mut feedback = None;
+                        let org_act = show_organize(
+                            ui,
+                            &palette,
+                            OrganizeParams {
+                                folder: &self.folder,
+                                default_by_month: &mut self.config.by_month,
+                                rules: &mut self.config.custom_rules,
+                                items: &mut self.items,
+                                undo_last_label: last_undo_ts.as_deref(),
+                                state: &mut self.organize_view,
+                                status_feedback: &mut feedback,
+                            },
+                        );
+                        if let Some(msg) = feedback {
+                            self.status = msg;
+                        }
+                        if let Some(act) = org_act {
+                            match act {
+                                OrganizeAction::Simulate => self.start_scan(),
+                                OrganizeAction::Apply => {
+                                    self.confirm = Some(ActionKind::Organize);
+                                    self.confirm_irreversible_ack = false;
+                                }
+                                OrganizeAction::UndoLast => {
+                                    if let Some(batch) = self.config.undo_history.pop() {
+                                        self.items.clear();
+                                        self.persist_config();
+                                        self.spawn(
+                                            "Annulation du rangement…",
+                                            None,
+                                            move |sender| {
+                                                let _ = sender.send(WorkerMsg::ActionDone(
+                                                    undo_organize_batch(batch),
+                                                ));
+                                            },
+                                        );
+                                    }
+                                }
+                                OrganizeAction::RulesChanged => {
+                                    self.items.clear();
+                                    self.persist_config();
+                                }
+                            }
+                        }
+                        return;
+                    }
+
+                    self.controls(ui, &palette);
+                    if self.tab == Tab::Disk {
+                        ui.add_space(4.0);
+                        if let Some(target_dir) =
+                            disk_chart::show_disk_chart(ui, &palette, &self.folder, &self.items)
+                        {
+                            self.folder = target_dir;
+                            self.persist_config();
+                            self.start_scan();
+                            return;
+                        }
+                    }
+                    ui.add_space(4.0);
+                    let mut feedback = None;
+                    if self.tab == Tab::SimilarPhotos {
+                        show_similar_photos(
+                            ui,
+                            ctx,
+                            &palette,
+                            &mut self.items,
+                            &mut self.similar_view,
+                            &mut feedback,
+                        );
+                        if let Some(msg) = feedback {
+                            self.status = msg;
+                        }
+                    } else {
+                        let open_folder = show_results(
+                            ui,
+                            &palette,
+                            self.tab,
+                            &mut self.items,
+                            &mut self.results_view,
+                            &mut feedback,
+                        );
+                        if let Some(msg) = feedback {
+                            self.status = msg;
+                        }
+                        if let Some(folder) = open_folder {
+                            self.folder = folder;
+                            self.start_scan();
+                        }
+                    }
+                });
+            });
+
+        self.confirmation(ctx, &palette);
+    }
+}
