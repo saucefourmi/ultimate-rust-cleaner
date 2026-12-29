@@ -1,12 +1,44 @@
 use eframe::egui;
 
-use crate::models::{AppConfig, format_unix_ts, human_size};
+use crate::models::{AppConfig, ThemeMode, format_unix_ts, human_size};
 use crate::ui::theme::{Palette, card_frame, pill};
 
 pub fn show_settings(ui: &mut egui::Ui, palette: &Palette, config: &mut AppConfig) -> bool {
     let mut changed = false;
 
     egui::ScrollArea::vertical().show(ui, |ui| {
+        // 0. Apparence
+        card_frame(palette).show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Apparence")
+                    .size(16.0)
+                    .strong()
+                    .color(palette.text_strong),
+            );
+            ui.label(
+                egui::RichText::new("Choisissez le thème visuel de l'application.")
+                    .color(palette.muted),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for (mode, label) in [
+                    (ThemeMode::Dark, "Sombre (Claude Code Dark)"),
+                    (ThemeMode::Light, "Clair (Parchemin)"),
+                ] {
+                    if ui
+                        .selectable_label(config.theme == mode, label)
+                        .clicked()
+                        && config.theme != mode
+                    {
+                        config.theme = mode;
+                        changed = true;
+                    }
+                }
+            });
+        });
+
+        ui.add_space(10.0);
+
         // 1. Dossiers à ne jamais toucher
         card_frame(palette).show(ui, |ui| {
             ui.horizontal(|ui| {

@@ -40,7 +40,7 @@ use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
 use crate::ui::startup_view::{StartupAction, StartupViewState, show_startup};
 pub use crate::ui::theme::configure_fonts;
 use crate::ui::theme::{
-    Palette, apply_theme, draw_nav_icon, pill, risk_badge_with_tip, risk_color,
+    Palette, apply_theme, draw_nav_icon, draw_theme_icon, pill, risk_badge_with_tip, risk_color,
 };
 
 pub struct CleanerApp {
@@ -65,6 +65,7 @@ pub struct CleanerApp {
     confirm: Option<ActionKind>,
     confirm_irreversible_ack: bool,
     theme_applied: bool,
+    logo_texture: Option<egui::TextureHandle>,
 }
 
 impl CleanerApp {
@@ -100,6 +101,7 @@ impl CleanerApp {
             confirm: None,
             confirm_irreversible_ack: false,
             theme_applied: false,
+            logo_texture: None,
         }
     }
 
@@ -380,6 +382,20 @@ impl CleanerApp {
         }
     }
 
+    fn ensure_logo_texture(&mut self, ctx: &egui::Context) {
+        if self.logo_texture.is_some() {
+            return;
+        }
+        if let Ok(img) = image::load_from_memory(crate::APP_ICON_PNG) {
+            let rgba = img.into_rgba8();
+            let (w, h) = rgba.dimensions();
+            let color_img =
+                egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            self.logo_texture =
+                Some(ctx.load_texture("app_logo", color_img, egui::TextureOptions::LINEAR));
+        }
+    }
+
     fn sidebar(
         &mut self,
         ctx: &egui::Context,
@@ -387,149 +403,181 @@ impl CleanerApp {
         enabled: bool,
         reminder_due: bool,
     ) {
+        self.ensure_logo_texture(ctx);
         egui::SidePanel::left("sidebar")
             .resizable(false)
-            .exact_width(220.0)
+            .exact_width(244.0)
             .frame(
                 egui::Frame::none()
                     .fill(palette.sidebar)
                     .stroke(egui::Stroke::new(1.0_f32, palette.border))
-                    .inner_margin(egui::Margin::same(12.0)),
+                    .inner_margin(egui::Margin::symmetric(12.0, 10.0)),
             )
             .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new("UltimateRustCleaner")
-                        .size(16.0)
-                        .strong()
-                        .color(palette.text_strong),
-                );
-                ui.label(
-                    egui::RichText::new("Nettoyage local & sûr")
-                        .size(11.5)
-                        .color(palette.subtle),
-                );
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
 
-                ui.add_enabled_ui(enabled, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        let mut last_section = "";
-                        for meta in &TABS {
-                            if meta.section != last_section {
-                                if !last_section.is_empty() {
-                                    ui.add_space(6.0);
-                                }
-                                let section_color = match meta.section {
-                                    "Facile · Sûr" => palette.safe,
-                                    "Moyen · À vérifier" => palette.review,
-                                    "Dangereux" => palette.caution,
-                                    _ => palette.subtle,
-                                };
-                                ui.label(
-                                    egui::RichText::new(meta.section.to_uppercase())
-                                        .size(10.5)
-                                        .strong()
-                                        .color(section_color),
-                                );
-                                ui.add_space(2.0);
-                                last_section = meta.section;
-                            }
-                            let selected = self.tab == meta.tab;
-                            let (rect, resp) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 30.0),
-                                egui::Sense::click(),
-                            );
-                            let bg = if selected {
-                                palette.selection_bg
-                            } else if resp.hovered() {
-                                palette.elevated
-                            } else {
-                                Color32::TRANSPARENT
+                // En-tête compact : logo + titre + bouton icône de thème à droite.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if let Some(tex) = &self.logo_texture {
+                        ui.image((tex.id(), Vec2::splat(24.0)));
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.label(
+                            egui::RichText::new("UltimateRustCleaner")
+                                .size(13.5)
+                                .strong()
+                                .color(palette.text_strong),
+                        );
+                        ui.label(
+                            egui::RichText::new("Nettoyage local & sûr")
+                                .size(10.5)
+                                .color(palette.subtle),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let tip = match self.config.theme {
+                            ThemeMode::Dark => "Passer en thème clair",
+                            ThemeMode::Light => "Passer en thème sombre",
+                        };
+                        let (btn_rect, btn_resp) =
+                            ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
+                        let (btn_bg, btn_border, icon_color) = if btn_resp.hovered() {
+                            (palette.elevated, palette.accent_soft, palette.accent_soft)
+                        } else {
+                            (Color32::TRANSPARENT, palette.border, palette.muted)
+                        };
+                        ui.painter().rect(
+                            btn_rect,
+                            Rounding::same(6.0),
+                            btn_bg,
+                            egui::Stroke::new(1.0_f32, btn_border),
+                        );
+                        draw_theme_icon(
+                            ui.painter(),
+                            btn_rect.center(),
+                            self.config.theme,
+                            icon_color,
+                        );
+                        if btn_resp.on_hover_text(tip).clicked() {
+                            self.config.theme = match self.config.theme {
+                                ThemeMode::Dark => ThemeMode::Light,
+                                ThemeMode::Light => ThemeMode::Dark,
                             };
-                            let icon_fg = if selected {
-                                palette.accent
-                            } else if resp.hovered() {
-                                palette.text_strong
-                            } else {
-                                palette.muted
-                            };
-                            let text_fg = if selected || resp.hovered() {
-                                palette.text_strong
-                            } else {
-                                palette.text
-                            };
-                            ui.painter().rect_filled(rect, Rounding::same(7.0), bg);
-                            if selected {
-                                let bar = egui::Rect::from_min_max(
-                                    egui::Pos2::new(rect.left(), rect.top() + 5.0),
-                                    egui::Pos2::new(rect.left() + 3.0, rect.bottom() - 5.0),
-                                );
-                                ui.painter()
-                                    .rect_filled(bar, Rounding::same(1.5), palette.accent);
-                            }
-                            draw_nav_icon(
-                                ui.painter(),
-                                egui::Pos2::new(rect.left() + 16.0, rect.center().y),
-                                meta.tab,
-                                icon_fg,
-                            );
-                            ui.painter().text(
-                                egui::Pos2::new(rect.left() + 34.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                meta.label,
-                                egui::FontId::proportional(13.5),
-                                text_fg,
-                            );
-                            if meta.tab == Tab::Dashboard && reminder_due {
-                                ui.painter().circle_filled(
-                                    egui::Pos2::new(rect.right() - 10.0, rect.center().y),
-                                    4.0,
-                                    palette.review,
-                                );
-                            } else if !matches!(meta.tab, Tab::Dashboard | Tab::Settings) {
-                                ui.painter().circle_filled(
-                                    egui::Pos2::new(rect.right() - 10.0, rect.center().y),
-                                    3.5,
-                                    risk_color(meta.risk, palette),
-                                );
-                            }
-                            let clicked = resp
-                                .on_hover_text(format!(
-                                    "{} — {}",
-                                    meta.risk.label(),
-                                    meta.beginner_tip
-                                ))
-                                .clicked();
-                            if clicked {
-                                self.switch_tab(meta.tab);
-                            }
-                            ui.add_space(2.0);
+                            apply_theme(ctx, self.config.theme);
+                            self.persist_config();
                         }
                     });
                 });
 
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    let toggle_label = match self.config.theme {
-                        ThemeMode::Dark => "Passer en thème clair",
-                        ThemeMode::Light => "Passer en thème sombre",
-                    };
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 30.0],
-                            egui::Button::new(toggle_label),
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                ui.add_enabled_ui(enabled, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
                         )
-                        .clicked()
-                    {
-                        self.config.theme = match self.config.theme {
-                            ThemeMode::Dark => ThemeMode::Light,
-                            ThemeMode::Light => ThemeMode::Dark,
-                        };
-                        apply_theme(ctx, self.config.theme);
-                        self.persist_config();
-                    }
-                    ui.add_space(6.0);
-                    ui.separator();
+                        .show(ui, |ui| {
+                            let mut last_section = "";
+                            for meta in &TABS {
+                                if meta.section != last_section {
+                                    if !last_section.is_empty() {
+                                        ui.add_space(4.0);
+                                    }
+                                    let section_color = match meta.section {
+                                        "Facile · Sûr" => palette.safe,
+                                        "Moyen · À vérifier" => palette.review,
+                                        "Dangereux" => palette.caution,
+                                        _ => palette.subtle,
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(meta.section.to_uppercase())
+                                            .size(10.0)
+                                            .strong()
+                                            .color(section_color),
+                                    );
+                                    ui.add_space(1.0);
+                                    last_section = meta.section;
+                                }
+                                let selected = self.tab == meta.tab;
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 26.0),
+                                    egui::Sense::click(),
+                                );
+                                let bg = if selected {
+                                    palette.selection_bg
+                                } else if resp.hovered() {
+                                    palette.elevated
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                let icon_fg = if selected {
+                                    palette.accent
+                                } else if resp.hovered() {
+                                    palette.text_strong
+                                } else {
+                                    palette.muted
+                                };
+                                let text_fg = if selected || resp.hovered() {
+                                    palette.text_strong
+                                } else {
+                                    palette.text
+                                };
+                                ui.painter().rect_filled(rect, Rounding::same(6.0), bg);
+                                if selected {
+                                    let bar = egui::Rect::from_min_max(
+                                        egui::Pos2::new(rect.left(), rect.top() + 4.0),
+                                        egui::Pos2::new(rect.left() + 3.0, rect.bottom() - 4.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        bar,
+                                        Rounding::same(1.5),
+                                        palette.accent,
+                                    );
+                                }
+                                draw_nav_icon(
+                                    ui.painter(),
+                                    egui::Pos2::new(rect.left() + 15.0, rect.center().y),
+                                    meta.tab,
+                                    icon_fg,
+                                );
+                                ui.painter().text(
+                                    egui::Pos2::new(rect.left() + 32.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    meta.label,
+                                    egui::FontId::proportional(13.0),
+                                    text_fg,
+                                );
+                                if meta.tab == Tab::Dashboard && reminder_due {
+                                    ui.painter().circle_filled(
+                                        egui::Pos2::new(rect.right() - 9.0, rect.center().y),
+                                        3.8,
+                                        palette.review,
+                                    );
+                                } else if !matches!(meta.tab, Tab::Dashboard | Tab::Settings) {
+                                    ui.painter().circle_filled(
+                                        egui::Pos2::new(rect.right() - 9.0, rect.center().y),
+                                        3.2,
+                                        risk_color(meta.risk, palette),
+                                    );
+                                }
+                                let clicked = resp
+                                    .on_hover_text(format!(
+                                        "{} — {}",
+                                        meta.risk.label(),
+                                        meta.beginner_tip
+                                    ))
+                                    .clicked();
+                                if clicked {
+                                    self.switch_tab(meta.tab);
+                                }
+                                ui.add_space(1.0);
+                            }
+                        });
                 });
             });
     }
@@ -1100,7 +1148,11 @@ impl eframe::App for CleanerApp {
                 ui.add_space(4.0);
 
                 if self.tab == Tab::Settings {
+                    let prev_theme = self.config.theme;
                     if settings_view::show_settings(ui, &palette, &mut self.config) {
+                        if self.config.theme != prev_theme {
+                            apply_theme(ctx, self.config.theme);
+                        }
                         self.persist_config();
                     }
                     return;

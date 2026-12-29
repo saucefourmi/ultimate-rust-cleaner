@@ -197,6 +197,22 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     style.spacing.item_spacing = Vec2::new(10.0, 8.0);
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.window_margin = Margin::same(16.0);
+    style.spacing.scroll = egui::style::ScrollStyle {
+        floating: true,
+        bar_width: 5.0,
+        handle_min_length: 20.0,
+        bar_inner_margin: 2.0,
+        bar_outer_margin: 2.0,
+        floating_width: 2.0,
+        floating_allocated_width: 0.0,
+        foreground_color: false,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.25,
+        dormant_handle_opacity: 0.0,
+        active_handle_opacity: 0.35,
+        interact_handle_opacity: 0.75,
+    };
     ctx.set_style(style);
 }
 
@@ -243,6 +259,36 @@ pub fn risk_badge_with_tip(
         RiskLevel::Caution => (p.caution, p.caution_bg),
     };
     pill(ui, risk.label(), fg, bg).on_hover_text(tip)
+}
+
+pub fn draw_theme_icon(painter: &Painter, c: Pos2, mode: ThemeMode, color: Color32) {
+    let stroke = Stroke::new(1.4_f32, color);
+    match mode {
+        // En mode sombre, propose un soleil pour passer en mode clair.
+        ThemeMode::Dark => {
+            painter.circle_stroke(c, 3.2, stroke);
+            for angle_deg in (0..360).step_by(45) {
+                let rad = (angle_deg as f32).to_radians();
+                let dir = Vec2::new(rad.cos(), rad.sin());
+                painter.line_segment([c + dir * 5.0, c + dir * 6.8], stroke);
+            }
+        }
+        // En mode clair, propose un croissant de lune pour passer en mode sombre.
+        ThemeMode::Light => {
+            let mut pts = Vec::with_capacity(18);
+            for i in 0..=10 {
+                let t = i as f32 / 10.0;
+                let a = (-75.0_f32 + t * 230.0).to_radians();
+                pts.push(c + Vec2::new(a.cos(), a.sin()) * 5.8);
+            }
+            for i in 0..=8 {
+                let t = i as f32 / 8.0;
+                let a = (155.0_f32 - t * 230.0).to_radians();
+                pts.push(c + Vec2::new(2.2, -1.6) + Vec2::new(a.cos(), a.sin()) * 4.5);
+            }
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+    }
 }
 
 pub fn draw_nav_icon(painter: &Painter, c: Pos2, tab: Tab, color: Color32) {
