@@ -132,7 +132,7 @@ pub fn show_similar_photos(
                             };
                             egui::Frame::none()
                                 .fill(palette.bg)
-                                .stroke(Stroke::new(1.5_f32, border_color))
+                                .stroke(Stroke::new(1.0_f32, border_color))
                                 .rounding(Rounding::same(12.0))
                                 .inner_margin(egui::Margin::same(10.0))
                                 .show(ui, |ui| {

@@ -10,6 +10,7 @@ pub struct Palette {
     pub card: Color32,
     pub elevated: Color32,
     pub border: Color32,
+    pub border_subtle: Color32,
     pub text: Color32,
     pub text_strong: Color32,
     pub muted: Color32,
@@ -41,6 +42,7 @@ impl Palette {
                 card: Color32::from_rgb(0x26, 0x24, 0x21),
                 elevated: Color32::from_rgb(0x33, 0x30, 0x2c),
                 border: Color32::from_rgb(0x59, 0x54, 0x4c),
+                border_subtle: Color32::from_rgb(0x35, 0x32, 0x2d),
                 text: Color32::from_rgb(0xed, 0xea, 0xe3),
                 text_strong: Color32::from_rgb(0xf6, 0xf4, 0xef),
                 muted: Color32::from_rgb(0x9e, 0x98, 0x8c),
@@ -68,6 +70,7 @@ impl Palette {
                 card: Color32::from_rgb(0xfa, 0xf8, 0xf4),
                 elevated: Color32::from_rgb(0xe8, 0xe4, 0xdc),
                 border: Color32::from_rgb(0xd1, 0xca, 0xbe),
+                border_subtle: Color32::from_rgb(0xdf, 0xd9, 0xce),
                 text: Color32::from_rgb(0x26, 0x24, 0x21),
                 text_strong: Color32::from_rgb(0x18, 0x17, 0x16),
                 muted: Color32::from_rgb(0x6e, 0x68, 0x5e),
@@ -159,33 +162,33 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
 
     visuals.widgets.noninteractive.bg_fill = p.card;
     visuals.widgets.noninteractive.weak_bg_fill = p.card;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
-    visuals.widgets.noninteractive.rounding = Rounding::same(9.0);
+    visuals.widgets.noninteractive.rounding = Rounding::same(10.0);
 
     visuals.widgets.inactive.bg_fill = p.elevated;
     visuals.widgets.inactive.weak_bg_fill = p.elevated;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
-    visuals.widgets.inactive.rounding = Rounding::same(9.0);
+    visuals.widgets.inactive.rounding = Rounding::same(10.0);
 
     visuals.widgets.hovered.bg_fill = p.selection_bg;
     visuals.widgets.hovered.weak_bg_fill = p.selection_bg;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent_soft);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
-    visuals.widgets.hovered.rounding = Rounding::same(9.0);
+    visuals.widgets.hovered.rounding = Rounding::same(10.0);
 
     visuals.widgets.active.bg_fill = p.selection_bg;
     visuals.widgets.active.weak_bg_fill = p.selection_bg;
     visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.accent);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
-    visuals.widgets.active.rounding = Rounding::same(9.0);
+    visuals.widgets.active.rounding = Rounding::same(10.0);
 
     visuals.widgets.open.bg_fill = p.elevated;
     visuals.widgets.open.weak_bg_fill = p.elevated;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.accent);
     visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
-    visuals.widgets.open.rounding = Rounding::same(9.0);
+    visuals.widgets.open.rounding = Rounding::same(10.0);
 
     visuals.window_rounding = Rounding::same(16.0);
     visuals.menu_rounding = Rounding::same(12.0);
@@ -271,7 +274,7 @@ pub fn apply_native_window_rounding(frame: &eframe::Frame, border_color: Color32
 pub fn card_frame(p: &Palette) -> Frame {
     Frame::none()
         .fill(p.card)
-        .stroke(Stroke::new(1.0_f32, p.border))
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
         .rounding(Rounding::same(14.0))
         .inner_margin(Margin::same(18.0))
 }
@@ -545,6 +548,7 @@ mod tests {
             p.card,
             p.elevated,
             p.border,
+            p.border_subtle,
             p.text,
             p.text_strong,
             p.muted,
