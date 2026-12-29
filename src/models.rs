@@ -1,0 +1,310 @@
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Tab {
+    Clean,
+    Duplicates,
+    Big,
+    Old,
+    Empty,
+    Dev,
+    Disk,
+    Organize,
+    Startup,
+    Shred,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RiskLevel {
+    Safe,
+    Review,
+    Caution,
+}
+
+impl RiskLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Safe => "Sûr",
+            Self::Review => "À vérifier",
+            Self::Caution => "Prudence",
+        }
+    }
+}
+
+pub struct TabMeta {
+    pub tab: Tab,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub risk: RiskLevel,
+}
+
+pub const TABS: [TabMeta; 10] = [
+    TabMeta {
+        tab: Tab::Clean,
+        label: "Nettoyage",
+        description: "Supprime les fichiers temporaires de plus de 24 h et les caches courants (fermez vos navigateurs avant).",
+        risk: RiskLevel::Safe,
+    },
+    TabMeta {
+        tab: Tab::Duplicates,
+        label: "Doublons",
+        description: "Trouve les fichiers strictement identiques et conserve toujours au moins un exemplaire par groupe.",
+        risk: RiskLevel::Review,
+    },
+    TabMeta {
+        tab: Tab::Big,
+        label: "Gros fichiers",
+        description: "Repère les fichiers dépassant la taille minimale choisie pour faire de la place rapidement.",
+        risk: RiskLevel::Review,
+    },
+    TabMeta {
+        tab: Tab::Old,
+        label: "Fichiers oubliés",
+        description: "Liste les fichiers non modifiés depuis longtemps afin de décider quoi archiver ou supprimer.",
+        risk: RiskLevel::Review,
+    },
+    TabMeta {
+        tab: Tab::Empty,
+        label: "Éléments vides",
+        description: "Détecte les fichiers vides, dossiers vides et liens symboliques cassés.",
+        risk: RiskLevel::Review,
+    },
+    TabMeta {
+        tab: Tab::Dev,
+        label: "Développement",
+        description: "Repère les dossiers régénérables (node_modules, target, venv, __pycache__) liés à un projet.",
+        risk: RiskLevel::Review,
+    },
+    TabMeta {
+        tab: Tab::Disk,
+        label: "Analyse du disque",
+        description: "Calcule la taille de chaque dossier et fichier du répertoire sélectionné.",
+        risk: RiskLevel::Safe,
+    },
+    TabMeta {
+        tab: Tab::Organize,
+        label: "Rangement",
+        description: "Classe les fichiers d'un dossier dans des sous-dossiers par catégorie, avec annulation possible.",
+        risk: RiskLevel::Safe,
+    },
+    TabMeta {
+        tab: Tab::Startup,
+        label: "Démarrage",
+        description: "Affiche les programmes lancés au démarrage en lecture seule (aucune modification du registre).",
+        risk: RiskLevel::Safe,
+    },
+    TabMeta {
+        tab: Tab::Shred,
+        label: "Destructeur",
+        description: "Écrase puis supprime définitivement les fichiers choisis (irréversible, non garanti sur SSD).",
+        risk: RiskLevel::Caution,
+    },
+];
+
+pub fn tab_meta(tab: Tab) -> &'static TabMeta {
+    TABS.iter().find(|m| m.tab == tab).unwrap_or(&TABS[0])
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub path: PathBuf,
+    pub size: u64,
+    pub info: String,
+    pub checked: bool,
+    pub group_id: Option<usize>,
+    pub modified_ts: Option<i64>,
+}
+
+impl Item {
+    pub fn new(path: PathBuf, size: u64, info: impl Into<String>, checked: bool) -> Self {
+        Self {
+            path,
+            size,
+            info: info.into(),
+            checked,
+            group_id: None,
+            modified_ts: None,
+        }
+    }
+
+    pub fn with_group(mut self, group_id: usize) -> Self {
+        self.group_id = Some(group_id);
+        self
+    }
+
+    pub fn with_modified(mut self, modified_ts: Option<i64>) -> Self {
+        self.modified_ts = modified_ts;
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SkippedEntry {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+impl SkippedEntry {
+    pub fn new(path: PathBuf, reason: impl Into<String>) -> Self {
+        Self {
+            path,
+            reason: reason.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ScanReport {
+    pub items: Vec<Item>,
+    pub skipped: Vec<SkippedEntry>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ActionKind {
+    Trash,
+    Organize,
+    Shred,
+    EmptyBin,
+}
+
+impl ActionKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Trash => "Mise à la corbeille",
+            Self::Organize => "Rangement",
+            Self::Shred => "Destruction définitive",
+            Self::EmptyBin => "Vidage de la corbeille",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UndoBatch {
+    pub id: u64,
+    pub timestamp: String,
+    pub moves: Vec<(PathBuf, PathBuf)>,
+    #[serde(default)]
+    pub created_dirs: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub timestamp: String,
+    pub action: String,
+    pub processed_count: usize,
+    pub freed_bytes: u64,
+    pub error_count: usize,
+    pub details: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum ThemeMode {
+    Light,
+    #[default]
+    Dark,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub theme: ThemeMode,
+    pub last_folder: Option<PathBuf>,
+    pub min_mb: u64,
+    pub days: u64,
+    pub by_month: bool,
+    pub excluded_dirs: Vec<PathBuf>,
+    pub undo_history: Vec<UndoBatch>,
+    pub action_history: Vec<HistoryEntry>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::Dark,
+            last_folder: None,
+            min_mb: 100,
+            days: 365,
+            by_month: false,
+            excluded_dirs: Vec::new(),
+            undo_history: Vec::new(),
+            action_history: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ActionReport {
+    pub action_label: String,
+    pub status: String,
+    pub removed: Vec<PathBuf>,
+    pub skipped: Vec<SkippedEntry>,
+    pub processed_count: usize,
+    pub freed_bytes: u64,
+    pub undo_batch: Option<UndoBatch>,
+    pub replaced_undo_history: Option<Vec<UndoBatch>>,
+}
+
+pub enum WorkerMsg {
+    ScanDone(ScanReport),
+    ActionDone(ActionReport),
+}
+
+#[derive(Clone, Debug)]
+pub struct ScanOptions {
+    pub tab: Tab,
+    pub folder: PathBuf,
+    pub min_mb: u64,
+    pub days: u64,
+    pub by_month: bool,
+    pub excluded_dirs: Vec<PathBuf>,
+}
+
+pub fn human_size(size: u64) -> String {
+    let units = ["o", "Ko", "Mo", "Go", "To"];
+    let mut value = size as f64;
+    let mut i = 0;
+    while value >= 1024.0 && i < units.len() - 1 {
+        value /= 1024.0;
+        i += 1;
+    }
+    format!("{value:.1} {}", units[i])
+}
+
+pub fn format_io_error(err: &std::io::Error) -> String {
+    #[cfg(windows)]
+    match err.raw_os_error() {
+        Some(32) | Some(33) => {
+            return "Fichier verrouillé ou utilisé par un autre programme".to_string();
+        }
+        Some(5) => return "Accès refusé".to_string(),
+        _ => {}
+    }
+
+    match err.kind() {
+        std::io::ErrorKind::PermissionDenied => "Accès refusé".to_string(),
+        std::io::ErrorKind::NotFound => "Fichier ou dossier introuvable".to_string(),
+        std::io::ErrorKind::DirectoryNotEmpty => "Le dossier n'est pas vide".to_string(),
+        _ => err.to_string(),
+    }
+}
+
+pub fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn now_timestamp_string() -> String {
+    chrono::Local::now().format("%d/%m/%Y %H:%M:%S").to_string()
+}
+
+pub fn file_modified_ts(meta: &std::fs::Metadata) -> Option<i64> {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+}
