@@ -1,0 +1,9 @@
+# Dossier de compilation Rust (Cargo.lock est volontairement conservé)
+/target/
+
+# Fichiers temporaires système / éditeurs
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.tmp
