@@ -63,7 +63,7 @@ pub fn show_organize(
                 .color(palette.on_accent),
         )
         .fill(palette.accent)
-        .rounding(Rounding::same(6.0));
+        .rounding(Rounding::same(10.0));
         if ui.add(sim_btn).clicked() {
             action = Some(OrganizeAction::Simulate);
         }

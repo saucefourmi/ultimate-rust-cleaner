@@ -41,7 +41,7 @@ pub fn show_startup(
                 .color(palette.on_accent),
         )
         .fill(palette.accent)
-        .rounding(Rounding::same(6.0));
+        .rounding(Rounding::same(10.0));
         if ui.add(refresh_btn).clicked() {
             action = Some(StartupAction::Refresh);
         }
@@ -173,7 +173,7 @@ pub fn show_startup(
                                             .color(palette.on_accent),
                                     )
                                     .fill(palette.accent)
-                                    .rounding(Rounding::same(6.0));
+                                    .rounding(Rounding::same(10.0));
                                     if ui
                                         .add(btn)
                                         .on_hover_text(

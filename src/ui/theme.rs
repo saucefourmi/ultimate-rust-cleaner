@@ -161,33 +161,34 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     visuals.widgets.noninteractive.weak_bg_fill = p.card;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
-    visuals.widgets.noninteractive.rounding = Rounding::same(6.0);
+    visuals.widgets.noninteractive.rounding = Rounding::same(9.0);
 
     visuals.widgets.inactive.bg_fill = p.elevated;
     visuals.widgets.inactive.weak_bg_fill = p.elevated;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
-    visuals.widgets.inactive.rounding = Rounding::same(6.0);
+    visuals.widgets.inactive.rounding = Rounding::same(9.0);
 
     visuals.widgets.hovered.bg_fill = p.selection_bg;
     visuals.widgets.hovered.weak_bg_fill = p.selection_bg;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent_soft);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
-    visuals.widgets.hovered.rounding = Rounding::same(6.0);
+    visuals.widgets.hovered.rounding = Rounding::same(9.0);
 
     visuals.widgets.active.bg_fill = p.selection_bg;
     visuals.widgets.active.weak_bg_fill = p.selection_bg;
     visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.accent);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
-    visuals.widgets.active.rounding = Rounding::same(6.0);
+    visuals.widgets.active.rounding = Rounding::same(9.0);
 
     visuals.widgets.open.bg_fill = p.elevated;
     visuals.widgets.open.weak_bg_fill = p.elevated;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.accent);
     visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
-    visuals.widgets.open.rounding = Rounding::same(6.0);
+    visuals.widgets.open.rounding = Rounding::same(9.0);
 
-    visuals.window_rounding = Rounding::same(10.0);
+    visuals.window_rounding = Rounding::same(16.0);
+    visuals.menu_rounding = Rounding::same(12.0);
     visuals.window_stroke = Stroke::new(1.0_f32, p.border);
     visuals.window_shadow.color = Color32::from_rgba_unmultiplied(0x18, 0x17, 0x16, 130);
     visuals.popup_shadow.color = Color32::from_rgba_unmultiplied(0x18, 0x17, 0x16, 130);
@@ -195,8 +196,8 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
 
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(10.0, 8.0);
-    style.spacing.button_padding = Vec2::new(12.0, 6.0);
-    style.spacing.window_margin = Margin::same(16.0);
+    style.spacing.button_padding = Vec2::new(14.0, 7.0);
+    style.spacing.window_margin = Margin::same(18.0);
     style.spacing.scroll = egui::style::ScrollStyle {
         floating: true,
         bar_width: 5.0,
@@ -216,19 +217,70 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     ctx.set_style(style);
 }
 
+pub fn apply_native_window_rounding(frame: &eframe::Frame, border_color: Color32) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        #[link(name = "dwmapi")]
+        unsafe extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: isize,
+                dw_attribute: u32,
+                pv_attribute: *const std::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const DWMWCP_ROUND: u32 = 2;
+
+        let Ok(handle) = frame.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = win32.hwnd.get();
+        let corner_pref = DWMWCP_ROUND;
+        let color_ref = (u32::from(border_color.b()) << 16)
+            | (u32::from(border_color.g()) << 8)
+            | u32::from(border_color.r());
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corner_pref as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&color_ref as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (frame, border_color);
+    }
+}
+
 pub fn card_frame(p: &Palette) -> Frame {
     Frame::none()
         .fill(p.card)
         .stroke(Stroke::new(1.0_f32, p.border))
-        .rounding(Rounding::same(10.0))
-        .inner_margin(Margin::same(16.0))
+        .rounding(Rounding::same(14.0))
+        .inner_margin(Margin::same(18.0))
 }
 
 pub fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
     Frame::none()
         .fill(bg)
-        .rounding(Rounding::same(10.0))
-        .inner_margin(Margin::symmetric(8.0, 2.0))
+        .rounding(Rounding::same(99.0))
+        .inner_margin(Margin::symmetric(10.0, 3.0))
         .show(ui, |ui| {
             ui.label(egui::RichText::new(text).size(11.5).strong().color(fg));
         })

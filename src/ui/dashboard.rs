@@ -44,7 +44,7 @@ pub fn show(
                         .color(palette.on_accent),
                 )
                 .fill(palette.accent)
-                .rounding(Rounding::same(8.0))
+                .rounding(Rounding::same(10.0))
                 .min_size(Vec2::new(170.0, 36.0));
                 if ui.add_enabled(!busy, btn).clicked() {
                     action = Some(DashboardAction::AnalyzeNow);
@@ -121,8 +121,8 @@ pub fn show(
             egui::Frame::none()
                 .fill(palette.review_bg)
                 .stroke(Stroke::new(1.0_f32, palette.review))
-                .rounding(Rounding::same(10.0))
-                .inner_margin(egui::Margin::same(12.0))
+                .rounding(Rounding::same(12.0))
+                .inner_margin(egui::Margin::same(14.0))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(egui::RichText::new(msg).color(palette.text_strong).strong());

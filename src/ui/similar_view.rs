@@ -133,8 +133,8 @@ pub fn show_similar_photos(
                             egui::Frame::none()
                                 .fill(palette.bg)
                                 .stroke(Stroke::new(1.5_f32, border_color))
-                                .rounding(Rounding::same(8.0))
-                                .inner_margin(egui::Margin::same(8.0))
+                                .rounding(Rounding::same(12.0))
+                                .inner_margin(egui::Margin::same(10.0))
                                 .show(ui, |ui| {
                                     ui.set_width(205.0);
                                     ui.vertical(|ui| {
@@ -144,7 +144,7 @@ pub fn show_similar_photos(
                                             ui.allocate_exact_size(box_size, egui::Sense::hover());
                                         ui.painter().rect_filled(
                                             img_rect,
-                                            Rounding::same(5.0),
+                                            Rounding::same(8.0),
                                             palette.elevated,
                                         );
                                         match state.thumbnails.get(&item.path) {

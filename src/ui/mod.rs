@@ -40,8 +40,8 @@ use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
 use crate::ui::startup_view::{StartupAction, StartupViewState, show_startup};
 pub use crate::ui::theme::configure_fonts;
 use crate::ui::theme::{
-    Palette, WindowControlIcon, apply_theme, draw_nav_icon, draw_theme_icon,
-    draw_window_control_icon, pill, risk_badge_with_tip, risk_color,
+    Palette, WindowControlIcon, apply_native_window_rounding, apply_theme, draw_nav_icon,
+    draw_theme_icon, draw_window_control_icon, pill, risk_badge_with_tip, risk_color,
 };
 
 pub struct CleanerApp {
@@ -66,6 +66,7 @@ pub struct CleanerApp {
     confirm: Option<ActionKind>,
     confirm_irreversible_ack: bool,
     theme_applied: bool,
+    native_chrome_theme: Option<ThemeMode>,
     logo_texture: Option<egui::TextureHandle>,
 }
 
@@ -102,6 +103,7 @@ impl CleanerApp {
             confirm: None,
             confirm_irreversible_ack: false,
             theme_applied: false,
+            native_chrome_theme: None,
             logo_texture: None,
         }
     }
@@ -425,14 +427,14 @@ impl CleanerApp {
         } else {
             palette.text
         };
-        ui.painter().rect_filled(rect, Rounding::same(7.0), bg);
+        ui.painter().rect_filled(rect, Rounding::same(10.0), bg);
         if selected {
             let bar = egui::Rect::from_min_max(
                 egui::Pos2::new(rect.left(), rect.top() + 5.0),
                 egui::Pos2::new(rect.left() + 3.0, rect.bottom() - 5.0),
             );
             ui.painter()
-                .rect_filled(bar, Rounding::same(1.5), palette.accent);
+                .rect_filled(bar, Rounding::same(2.0), palette.accent);
         }
         draw_nav_icon(
             ui.painter(),
@@ -474,13 +476,6 @@ impl CleanerApp {
             )
             .show(ctx, |ui| {
                 let full_rect = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        egui::Pos2::new(full_rect.left() - 12.0, full_rect.bottom()),
-                        egui::Pos2::new(full_rect.right() + 12.0, full_rect.bottom()),
-                    ],
-                    egui::Stroke::new(1.0_f32, palette.border),
-                );
 
                 // Zone de glisser-déposer / double-clic sur la partie libre de la barre.
                 let drag_right = (full_rect.right() - 152.0).max(full_rect.left() + 40.0);
@@ -529,7 +524,7 @@ impl CleanerApp {
                             (Color32::TRANSPARENT, palette.muted)
                         };
                         ui.painter()
-                            .rect_filled(close_rect, Rounding::same(6.0), close_bg);
+                            .rect_filled(close_rect, Rounding::same(8.0), close_bg);
                         draw_window_control_icon(
                             ui.painter(),
                             close_rect.center(),
@@ -549,7 +544,7 @@ impl CleanerApp {
                             (Color32::TRANSPARENT, palette.muted)
                         };
                         ui.painter()
-                            .rect_filled(max_rect, Rounding::same(6.0), max_bg);
+                            .rect_filled(max_rect, Rounding::same(8.0), max_bg);
                         draw_window_control_icon(
                             ui.painter(),
                             max_rect.center(),
@@ -578,7 +573,7 @@ impl CleanerApp {
                             (Color32::TRANSPARENT, palette.muted)
                         };
                         ui.painter()
-                            .rect_filled(min_rect, Rounding::same(6.0), min_bg);
+                            .rect_filled(min_rect, Rounding::same(8.0), min_bg);
                         draw_window_control_icon(
                             ui.painter(),
                             min_rect.center(),
@@ -613,7 +608,7 @@ impl CleanerApp {
                         };
                         ui.painter().rect(
                             theme_rect,
-                            Rounding::same(6.0),
+                            Rounding::same(8.0),
                             theme_bg,
                             egui::Stroke::new(1.0_f32, theme_border),
                         );
@@ -649,8 +644,8 @@ impl CleanerApp {
             .frame(
                 egui::Frame::none()
                     .fill(palette.sidebar)
-                    .stroke(egui::Stroke::new(1.0_f32, palette.border))
-                    .inner_margin(egui::Margin::symmetric(12.0, 12.0)),
+                    .stroke(egui::Stroke::NONE)
+                    .inner_margin(egui::Margin::symmetric(12.0, 10.0)),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -815,7 +810,7 @@ impl CleanerApp {
                         .color(palette.on_accent),
                 )
                 .fill(palette.accent)
-                .rounding(Rounding::same(6.0));
+                .rounding(Rounding::same(10.0));
                 if ui.add(analyze_btn).clicked() {
                     self.start_scan();
                 }
@@ -891,7 +886,8 @@ impl CleanerApp {
                         btn = egui::Button::new(
                             egui::RichText::new(label).color(palette.on_accent).strong(),
                         )
-                        .fill(palette.caution);
+                        .fill(palette.caution)
+                        .rounding(Rounding::same(10.0));
                     }
                     if ui.add_enabled(selected, btn).clicked() {
                         self.confirm = Some(action);
@@ -1110,6 +1106,7 @@ impl CleanerApp {
                                 .strong(),
                         )
                         .fill(palette.caution)
+                        .rounding(Rounding::same(10.0))
                     } else {
                         egui::Button::new(
                             egui::RichText::new(confirm_label)
@@ -1117,6 +1114,7 @@ impl CleanerApp {
                                 .strong(),
                         )
                         .fill(palette.accent)
+                        .rounding(Rounding::same(10.0))
                     };
                     if ui.add_enabled(can_confirm, confirm_btn).clicked() {
                         confirmed = true;
@@ -1224,13 +1222,17 @@ fn handle_window_resize(ctx: &egui::Context, is_maximized: bool) {
 }
 
 impl eframe::App for CleanerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if !self.theme_applied {
             apply_theme(ctx, self.config.theme);
             self.theme_applied = true;
         }
         self.poll(ctx);
         let palette = Palette::for_mode(self.config.theme);
+        if self.native_chrome_theme != Some(self.config.theme) {
+            apply_native_window_rounding(frame, palette.border);
+            self.native_chrome_theme = Some(self.config.theme);
+        }
         let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let busy = self.receiver.is_some();
         let enabled = !busy && self.confirm.is_none();
@@ -1245,8 +1247,8 @@ impl eframe::App for CleanerApp {
             .frame(
                 egui::Frame::none()
                     .fill(palette.sidebar)
-                    .stroke(egui::Stroke::new(1.0_f32, palette.border))
-                    .inner_margin(egui::Margin::symmetric(14.0, 8.0)),
+                    .stroke(egui::Stroke::NONE)
+                    .inner_margin(egui::Margin::symmetric(14.0, 7.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1302,248 +1304,269 @@ impl eframe::App for CleanerApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(palette.bg)
-                    .inner_margin(egui::Margin::same(20.0)),
+                    .fill(palette.sidebar)
+                    .inner_margin(egui::Margin {
+                        left: 2.0,
+                        right: 10.0,
+                        top: 2.0,
+                        bottom: 4.0,
+                    }),
             )
             .show(ctx, |ui| {
-                if self.tab == Tab::Dashboard {
-                    let last = self.config.action_history.first();
-                    if let Some(act) = dashboard::show(
-                        ui,
-                        &palette,
-                        self.dashboard_summary.as_ref(),
-                        last,
-                        reminder_status,
-                        busy,
-                    ) {
-                        match act {
-                            DashboardAction::AnalyzeNow => self.start_dashboard_scan(),
-                            DashboardAction::OpenTab(tab) => self.switch_tab(tab),
-                            DashboardAction::SnoozeReminder => {
-                                self.config.reminder.snoozed_until_ts =
-                                    Some(now_unix_secs() + 3 * 86_400);
-                                self.persist_config();
-                                self.status = "Rappel reporté de 3 jours.".into();
-                            }
-                        }
-                    }
-                    return;
-                }
-
-                let meta = tab_meta(self.tab);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new(meta.label)
-                            .size(20.0)
-                            .strong()
-                            .color(palette.text_strong),
-                    );
-                    risk_badge_with_tip(ui, meta.risk, meta.risk.explanation(), &palette);
-                });
-                ui.label(egui::RichText::new(meta.description).color(palette.muted));
-                ui.add_space(4.0);
-                let (tip_bg, tip_border) = if self.tab == Tab::Shred {
-                    (palette.caution_bg, palette.caution)
-                } else {
-                    (palette.card, palette.border)
-                };
                 egui::Frame::none()
-                    .fill(tip_bg)
-                    .stroke(egui::Stroke::new(1.0_f32, tip_border))
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                    .fill(palette.bg)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(egui::Margin::same(22.0))
                     .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Conseil débutant : {}",
-                                meta.beginner_tip
-                            ))
-                            .size(12.5)
-                            .color(palette.text),
-                        );
-                    });
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                if self.tab == Tab::Settings {
-                    let prev_theme = self.config.theme;
-                    if settings_view::show_settings(ui, &palette, &mut self.config) {
-                        if self.config.theme != prev_theme {
-                            apply_theme(ctx, self.config.theme);
-                        }
-                        self.persist_config();
-                    }
-                    return;
-                }
-
-                ui.add_enabled_ui(enabled, |ui| {
-                    if self.tab == Tab::Startup {
-                        let mut feedback = None;
-                        let startup_act = show_startup(
-                            ui,
-                            &palette,
-                            &self.startup_entries,
-                            &mut self.startup_view,
-                            &mut feedback,
-                        );
-                        if let Some(msg) = feedback {
-                            self.status = msg;
-                        }
-                        if let Some(act) = startup_act {
-                            match act {
-                                StartupAction::Refresh => self.start_startup_scan(),
-                                StartupAction::Toggle(idx) => {
-                                    if let Some(entry) = self.startup_entries.get(idx).cloned() {
-                                        let label = if entry.enabled {
-                                            "Désactivation au démarrage".to_string()
-                                        } else {
-                                            "Réactivation au démarrage".to_string()
-                                        };
-                                        self.spawn(
-                                            "Modification du démarrage…",
-                                            None,
-                                            move |sender| {
-                                                let result = toggle_startup_entry(&entry);
-                                                let entries = list_startup_entries();
-                                                let _ = sender.send(WorkerMsg::StartupToggled {
-                                                    action_label: label,
-                                                    result,
-                                                    entries,
-                                                });
-                                            },
-                                        );
-                                    }
-                                }
-                                StartupAction::OpenWindowsSettings => {
-                                    if let Err(err) = open_windows_startup_settings() {
-                                        self.status = err;
-                                    }
-                                }
-                                StartupAction::OpenTaskManager => {
-                                    if let Err(err) = open_task_manager() {
-                                        self.status = err;
-                                    }
-                                }
-                            }
-                        }
-                        return;
-                    }
-
-                    if self.tab == Tab::Organize {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Choisir un dossier").clicked()
-                                && let Some(folder) = rfd::FileDialog::new().pick_folder()
-                            {
-                                self.folder = folder;
-                                self.items.clear();
-                                self.skipped.clear();
-                                self.persist_config();
-                            }
-                            ui.label(
-                                egui::RichText::new(self.folder.display().to_string())
-                                    .color(palette.muted),
-                            );
-                        });
-                        ui.add_space(4.0);
-                        let last_undo_ts =
-                            self.config.undo_history.last().map(|b| b.timestamp.clone());
-                        let mut feedback = None;
-                        let org_act = show_organize(
-                            ui,
-                            &palette,
-                            OrganizeParams {
-                                folder: &self.folder,
-                                default_by_month: &mut self.config.by_month,
-                                rules: &mut self.config.custom_rules,
-                                items: &mut self.items,
-                                undo_last_label: last_undo_ts.as_deref(),
-                                state: &mut self.organize_view,
-                                status_feedback: &mut feedback,
-                            },
-                        );
-                        if let Some(msg) = feedback {
-                            self.status = msg;
-                        }
-                        if let Some(act) = org_act {
-                            match act {
-                                OrganizeAction::Simulate => self.start_scan(),
-                                OrganizeAction::Apply => {
-                                    self.confirm = Some(ActionKind::Organize);
-                                    self.confirm_irreversible_ack = false;
-                                }
-                                OrganizeAction::UndoLast => {
-                                    if let Some(batch) = self.config.undo_history.pop() {
-                                        self.items.clear();
+                        ui.set_min_size(ui.available_size());
+                        if self.tab == Tab::Dashboard {
+                            let last = self.config.action_history.first();
+                            if let Some(act) = dashboard::show(
+                                ui,
+                                &palette,
+                                self.dashboard_summary.as_ref(),
+                                last,
+                                reminder_status,
+                                busy,
+                            ) {
+                                match act {
+                                    DashboardAction::AnalyzeNow => self.start_dashboard_scan(),
+                                    DashboardAction::OpenTab(tab) => self.switch_tab(tab),
+                                    DashboardAction::SnoozeReminder => {
+                                        self.config.reminder.snoozed_until_ts =
+                                            Some(now_unix_secs() + 3 * 86_400);
                                         self.persist_config();
-                                        self.spawn(
-                                            "Annulation du rangement…",
-                                            None,
-                                            move |sender| {
-                                                let _ = sender.send(WorkerMsg::ActionDone(
-                                                    undo_organize_batch(batch),
-                                                ));
-                                            },
-                                        );
+                                        self.status = "Rappel reporté de 3 jours.".into();
                                     }
                                 }
-                                OrganizeAction::RulesChanged => {
-                                    self.items.clear();
-                                    self.persist_config();
-                                }
                             }
-                        }
-                        return;
-                    }
-
-                    self.controls(ui, &palette);
-                    if self.tab == Tab::Disk {
-                        ui.add_space(4.0);
-                        if let Some(target_dir) =
-                            disk_chart::show_disk_chart(ui, &palette, &self.folder, &self.items)
-                        {
-                            self.folder = target_dir;
-                            self.persist_config();
-                            self.start_scan();
                             return;
                         }
-                    }
-                    ui.add_space(4.0);
-                    let mut feedback = None;
-                    if self.tab == Tab::SimilarPhotos {
-                        show_similar_photos(
-                            ui,
-                            ctx,
-                            &palette,
-                            &mut self.items,
-                            &mut self.similar_view,
-                            &mut feedback,
-                        );
-                        if let Some(msg) = feedback {
-                            self.status = msg;
+
+                        let meta = tab_meta(self.tab);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new(meta.label)
+                                    .size(20.0)
+                                    .strong()
+                                    .color(palette.text_strong),
+                            );
+                            risk_badge_with_tip(ui, meta.risk, meta.risk.explanation(), &palette);
+                        });
+                        ui.label(egui::RichText::new(meta.description).color(palette.muted));
+                        ui.add_space(4.0);
+                        let (tip_bg, tip_border) = if self.tab == Tab::Shred {
+                            (palette.caution_bg, palette.caution)
+                        } else {
+                            (palette.card, palette.border)
+                        };
+                        egui::Frame::none()
+                            .fill(tip_bg)
+                            .stroke(egui::Stroke::new(1.0_f32, tip_border))
+                            .rounding(Rounding::same(12.0))
+                            .inner_margin(egui::Margin::symmetric(14.0, 9.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Conseil débutant : {}",
+                                        meta.beginner_tip
+                                    ))
+                                    .size(12.5)
+                                    .color(palette.text),
+                                );
+                            });
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+
+                        if self.tab == Tab::Settings {
+                            let prev_theme = self.config.theme;
+                            if settings_view::show_settings(ui, &palette, &mut self.config) {
+                                if self.config.theme != prev_theme {
+                                    apply_theme(ctx, self.config.theme);
+                                }
+                                self.persist_config();
+                            }
+                            return;
                         }
-                    } else {
-                        let open_folder = show_results(
-                            ui,
-                            &palette,
-                            self.tab,
-                            &mut self.items,
-                            &mut self.results_view,
-                            &mut feedback,
-                        );
-                        if let Some(msg) = feedback {
-                            self.status = msg;
-                        }
-                        if let Some(folder) = open_folder {
-                            self.folder = folder;
-                            self.start_scan();
-                        }
-                    }
-                });
+
+                        ui.add_enabled_ui(enabled, |ui| {
+                            if self.tab == Tab::Startup {
+                                let mut feedback = None;
+                                let startup_act = show_startup(
+                                    ui,
+                                    &palette,
+                                    &self.startup_entries,
+                                    &mut self.startup_view,
+                                    &mut feedback,
+                                );
+                                if let Some(msg) = feedback {
+                                    self.status = msg;
+                                }
+                                if let Some(act) = startup_act {
+                                    match act {
+                                        StartupAction::Refresh => self.start_startup_scan(),
+                                        StartupAction::Toggle(idx) => {
+                                            if let Some(entry) =
+                                                self.startup_entries.get(idx).cloned()
+                                            {
+                                                let label = if entry.enabled {
+                                                    "Désactivation au démarrage".to_string()
+                                                } else {
+                                                    "Réactivation au démarrage".to_string()
+                                                };
+                                                self.spawn(
+                                                    "Modification du démarrage…",
+                                                    None,
+                                                    move |sender| {
+                                                        let result = toggle_startup_entry(&entry);
+                                                        let entries = list_startup_entries();
+                                                        let _ = sender.send(
+                                                            WorkerMsg::StartupToggled {
+                                                                action_label: label,
+                                                                result,
+                                                                entries,
+                                                            },
+                                                        );
+                                                    },
+                                                );
+                                            }
+                                        }
+                                        StartupAction::OpenWindowsSettings => {
+                                            if let Err(err) = open_windows_startup_settings() {
+                                                self.status = err;
+                                            }
+                                        }
+                                        StartupAction::OpenTaskManager => {
+                                            if let Err(err) = open_task_manager() {
+                                                self.status = err;
+                                            }
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+
+                            if self.tab == Tab::Organize {
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.button("Choisir un dossier").clicked()
+                                        && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                                    {
+                                        self.folder = folder;
+                                        self.items.clear();
+                                        self.skipped.clear();
+                                        self.persist_config();
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(self.folder.display().to_string())
+                                            .color(palette.muted),
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                let last_undo_ts =
+                                    self.config.undo_history.last().map(|b| b.timestamp.clone());
+                                let mut feedback = None;
+                                let org_act = show_organize(
+                                    ui,
+                                    &palette,
+                                    OrganizeParams {
+                                        folder: &self.folder,
+                                        default_by_month: &mut self.config.by_month,
+                                        rules: &mut self.config.custom_rules,
+                                        items: &mut self.items,
+                                        undo_last_label: last_undo_ts.as_deref(),
+                                        state: &mut self.organize_view,
+                                        status_feedback: &mut feedback,
+                                    },
+                                );
+                                if let Some(msg) = feedback {
+                                    self.status = msg;
+                                }
+                                if let Some(act) = org_act {
+                                    match act {
+                                        OrganizeAction::Simulate => self.start_scan(),
+                                        OrganizeAction::Apply => {
+                                            self.confirm = Some(ActionKind::Organize);
+                                            self.confirm_irreversible_ack = false;
+                                        }
+                                        OrganizeAction::UndoLast => {
+                                            if let Some(batch) = self.config.undo_history.pop() {
+                                                self.items.clear();
+                                                self.persist_config();
+                                                self.spawn(
+                                                    "Annulation du rangement…",
+                                                    None,
+                                                    move |sender| {
+                                                        let _ = sender.send(WorkerMsg::ActionDone(
+                                                            undo_organize_batch(batch),
+                                                        ));
+                                                    },
+                                                );
+                                            }
+                                        }
+                                        OrganizeAction::RulesChanged => {
+                                            self.items.clear();
+                                            self.persist_config();
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+
+                            self.controls(ui, &palette);
+                            if self.tab == Tab::Disk {
+                                ui.add_space(4.0);
+                                if let Some(target_dir) = disk_chart::show_disk_chart(
+                                    ui,
+                                    &palette,
+                                    &self.folder,
+                                    &self.items,
+                                ) {
+                                    self.folder = target_dir;
+                                    self.persist_config();
+                                    self.start_scan();
+                                    return;
+                                }
+                            }
+                            ui.add_space(4.0);
+                            let mut feedback = None;
+                            if self.tab == Tab::SimilarPhotos {
+                                show_similar_photos(
+                                    ui,
+                                    ctx,
+                                    &palette,
+                                    &mut self.items,
+                                    &mut self.similar_view,
+                                    &mut feedback,
+                                );
+                                if let Some(msg) = feedback {
+                                    self.status = msg;
+                                }
+                            } else {
+                                let open_folder = show_results(
+                                    ui,
+                                    &palette,
+                                    self.tab,
+                                    &mut self.items,
+                                    &mut self.results_view,
+                                    &mut feedback,
+                                );
+                                if let Some(msg) = feedback {
+                                    self.status = msg;
+                                }
+                                if let Some(folder) = open_folder {
+                                    self.folder = folder;
+                                    self.start_scan();
+                                }
+                            }
+                        });
+                    });
             });
 
         self.confirmation(ctx, &palette);
 
+        #[cfg(not(windows))]
         if !is_maximized {
             ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
@@ -1551,7 +1574,7 @@ impl eframe::App for CleanerApp {
             ))
             .rect_stroke(
                 ctx.screen_rect(),
-                Rounding::ZERO,
+                Rounding::same(12.0),
                 egui::Stroke::new(1.0_f32, palette.border),
             );
         }

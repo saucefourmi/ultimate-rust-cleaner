@@ -103,7 +103,7 @@ pub fn show_disk_chart(
         let (bar_rect, _) =
             ui.allocate_exact_size(Vec2::new(width, bar_height), egui::Sense::hover());
         ui.painter()
-            .rect_filled(bar_rect, Rounding::same(6.0), palette.bg);
+            .rect_filled(bar_rect, Rounding::same(9.0), palette.bg);
 
         let mut cursor_x = bar_rect.left();
         for (i, (name, size, is_dir, path_opt, color)) in segments.iter().enumerate() {
@@ -135,11 +135,11 @@ pub fn show_disk_chart(
                 *color
             };
             let rounding = if i == 0 && segments.len() == 1 {
-                Rounding::same(6.0)
+                Rounding::same(9.0)
             } else if i == 0 {
                 Rounding {
-                    nw: 6.0,
-                    sw: 6.0,
+                    nw: 9.0,
+                    sw: 9.0,
                     ne: 0.0,
                     se: 0.0,
                 }
@@ -147,8 +147,8 @@ pub fn show_disk_chart(
                 Rounding {
                     nw: 0.0,
                     sw: 0.0,
-                    ne: 6.0,
-                    se: 6.0,
+                    ne: 9.0,
+                    se: 9.0,
                 }
             } else {
                 Rounding::ZERO
@@ -191,7 +191,7 @@ pub fn show_disk_chart(
                         let (swatch, _) =
                             ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
                         ui.painter()
-                            .rect_filled(swatch, Rounding::same(2.5), *color);
+                            .rect_filled(swatch, Rounding::same(4.0), *color);
 
                         let label_text = if *is_dir {
                             format!("{name}/")
