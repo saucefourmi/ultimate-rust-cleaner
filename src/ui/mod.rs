@@ -1,5 +1,6 @@
 mod dashboard;
 mod disk_chart;
+mod organize_view;
 mod results;
 mod similar_view;
 mod theme;
@@ -23,6 +24,7 @@ use crate::models::{
 use crate::organize::undo_organize_batch;
 use crate::scanners::{scan, scan_dashboard_summary};
 use crate::ui::dashboard::DashboardAction;
+use crate::ui::organize_view::{OrganizeAction, OrganizeParams, OrganizeViewState, show_organize};
 use crate::ui::results::{ResultsViewState, show_results, show_skipped_panel};
 use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
 use crate::ui::theme::{Palette, apply_theme, draw_nav_icon, pill, risk_badge};
@@ -35,6 +37,7 @@ pub struct CleanerApp {
     skipped: Vec<SkippedEntry>,
     results_view: ResultsViewState,
     similar_view: SimilarViewState,
+    organize_view: OrganizeViewState,
     dashboard_summary: Option<DashboardSummary>,
     receiver: Option<Receiver<WorkerMsg>>,
     cancel_flag: Option<Arc<AtomicBool>>,
@@ -66,6 +69,7 @@ impl CleanerApp {
             skipped: Vec::new(),
             results_view: ResultsViewState::default(),
             similar_view: SimilarViewState::default(),
+            organize_view: OrganizeViewState::default(),
             dashboard_summary: None,
             receiver: None,
             cancel_flag: None,
@@ -154,6 +158,7 @@ impl CleanerApp {
             by_month: self.config.by_month,
             similar_threshold: self.config.similar_threshold,
             excluded_dirs: self.config.excluded_dirs.clone(),
+            custom_rules: self.config.custom_rules.clone(),
         };
         self.spawn("Analyse en cours…", Some(cancel), move |sender| {
             let report = scan(&options, &cancel_worker, &mut |scanned, stage, fraction| {
@@ -539,7 +544,20 @@ impl CleanerApp {
             .iter()
             .filter(|i| i.checked)
             .take(100)
-            .map(|item| format!("• {} ({})", item.path.display(), human_size(item.size)))
+            .map(|item| {
+                if action == ActionKind::Organize
+                    && let Some(dest) = &item.target_preview
+                {
+                    let rel = dest
+                        .strip_prefix(&self.folder)
+                        .unwrap_or(dest.as_path())
+                        .display();
+                    let name = item.path.file_name().unwrap_or_default().to_string_lossy();
+                    format!("• {name} → {rel}")
+                } else {
+                    format!("• {} ({})", item.path.display(), human_size(item.size))
+                }
+            })
             .collect();
         let question = match action {
             ActionKind::Trash => format!(
@@ -740,6 +758,72 @@ impl eframe::App for CleanerApp {
                 ui.add_space(4.0);
 
                 ui.add_enabled_ui(enabled, |ui| {
+                    if self.tab == Tab::Organize {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Choisir un dossier").clicked()
+                                && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                            {
+                                self.folder = folder;
+                                self.items.clear();
+                                self.skipped.clear();
+                                self.persist_config();
+                            }
+                            ui.label(
+                                egui::RichText::new(self.folder.display().to_string())
+                                    .color(palette.muted),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        let last_undo_ts =
+                            self.config.undo_history.last().map(|b| b.timestamp.clone());
+                        let mut feedback = None;
+                        let org_act = show_organize(
+                            ui,
+                            &palette,
+                            OrganizeParams {
+                                folder: &self.folder,
+                                default_by_month: &mut self.config.by_month,
+                                rules: &mut self.config.custom_rules,
+                                items: &mut self.items,
+                                undo_last_label: last_undo_ts.as_deref(),
+                                state: &mut self.organize_view,
+                                status_feedback: &mut feedback,
+                            },
+                        );
+                        if let Some(msg) = feedback {
+                            self.status = msg;
+                        }
+                        if let Some(act) = org_act {
+                            match act {
+                                OrganizeAction::Simulate => self.start_scan(),
+                                OrganizeAction::Apply => {
+                                    self.confirm = Some(ActionKind::Organize);
+                                    self.confirm_irreversible_ack = false;
+                                }
+                                OrganizeAction::UndoLast => {
+                                    if let Some(batch) = self.config.undo_history.pop() {
+                                        self.items.clear();
+                                        self.persist_config();
+                                        self.spawn(
+                                            "Annulation du rangement…",
+                                            None,
+                                            move |sender| {
+                                                let _ = sender.send(WorkerMsg::ActionDone(
+                                                    undo_organize_batch(batch),
+                                                ));
+                                            },
+                                        );
+                                    }
+                                }
+                                OrganizeAction::RulesChanged => {
+                                    self.items.clear();
+                                    self.persist_config();
+                                }
+                            }
+                        }
+                        return;
+                    }
+
                     self.controls(ui, &palette);
                     if self.tab == Tab::Disk {
                         ui.add_space(4.0);

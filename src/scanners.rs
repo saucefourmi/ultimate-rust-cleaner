@@ -329,6 +329,7 @@ pub fn scan(
         Tab::Organize => scan_organize(
             &options.folder,
             options.by_month,
+            &options.custom_rules,
             &options.excluded_dirs,
             cancel,
         ),
@@ -1002,6 +1003,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         let report = run_scan(&opts);
         assert_eq!(report.items.len(), 2);
@@ -1039,6 +1041,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         let report = run_scan(&opts);
         assert_eq!(report.items.len(), 2);
@@ -1063,6 +1066,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         let report = scan(&opts, &cancel, &mut |_, _, _| {});
         assert!(report.cancelled);
@@ -1106,6 +1110,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         let big_report = run_scan(&big_opts);
         assert_eq!(big_report.items.len(), 1);
@@ -1119,6 +1124,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         assert!(run_scan(&old_opts).items.is_empty());
 
@@ -1149,6 +1155,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         let report = run_scan(&opts);
         assert_eq!(report.items.len(), 2);
@@ -1195,6 +1202,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         let report = run_scan(&opts);
         assert_eq!(report.items.len(), 3);
@@ -1230,6 +1238,7 @@ mod tests {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
         };
         let report = run_scan(&opts);
         assert_eq!(report.items.len(), 2);
@@ -1260,7 +1269,7 @@ mod tests {
         fs::create_dir(&sub).unwrap();
 
         let cancel = AtomicBool::new(false);
-        let scan_report = scan_organize(tmp.path(), false, &[], &cancel);
+        let scan_report = scan_organize(tmp.path(), false, &[], &[], &cancel);
         assert_eq!(scan_report.items.len(), 3);
         assert!(!scan_report.items.iter().any(|i| i.path == hidden));
 

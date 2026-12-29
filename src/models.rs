@@ -185,6 +185,7 @@ pub struct Item {
     pub modified_ts: Option<i64>,
     pub dimensions: Option<(u32, u32)>,
     pub similarity_distance: Option<u32>,
+    pub target_preview: Option<PathBuf>,
 }
 
 impl Item {
@@ -198,6 +199,7 @@ impl Item {
             modified_ts: None,
             dimensions: None,
             similarity_distance: None,
+            target_preview: None,
         }
     }
 
@@ -218,6 +220,11 @@ impl Item {
 
     pub fn with_similarity(mut self, distance: u32) -> Self {
         self.similarity_distance = Some(distance);
+        self
+    }
+
+    pub fn with_target_preview(mut self, target: PathBuf) -> Self {
+        self.target_preview = Some(target);
         self
     }
 }
@@ -287,6 +294,17 @@ pub struct HistoryEntry {
     pub details: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CustomRule {
+    pub id: u64,
+    pub name: String,
+    pub enabled: bool,
+    pub extensions: Vec<String>,
+    pub name_contains: String,
+    pub target_folder: String,
+    pub by_month: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
     Light,
@@ -304,6 +322,7 @@ pub struct AppConfig {
     pub by_month: bool,
     pub similar_threshold: u32,
     pub excluded_dirs: Vec<PathBuf>,
+    pub custom_rules: Vec<CustomRule>,
     pub undo_history: Vec<UndoBatch>,
     pub action_history: Vec<HistoryEntry>,
 }
@@ -318,6 +337,7 @@ impl Default for AppConfig {
             by_month: false,
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
+            custom_rules: Vec::new(),
             undo_history: Vec::new(),
             action_history: Vec::new(),
         }
@@ -356,6 +376,7 @@ pub struct ScanOptions {
     pub by_month: bool,
     pub similar_threshold: u32,
     pub excluded_dirs: Vec<PathBuf>,
+    pub custom_rules: Vec<CustomRule>,
 }
 
 pub fn human_size(size: u64) -> String {
