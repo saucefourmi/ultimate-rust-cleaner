@@ -34,6 +34,7 @@ Application de bureau écrite en **Rust** (`eframe` / `egui`) pour analyser, net
 
 - **Aperçu et confirmation obligatoires** avant toute suppression ou déplacement.
 - **Corbeille par défaut** (`trash`) pour toutes les suppressions standard.
+- **Fichiers temporaires volumineux (≥ 4 Go)** : la corbeille Windows rejetant souvent les très gros fichiers (par ex. 30 Go), l'application propose une **suppression définitive rapide** avec **confirmation explicite obligatoire**, tout en gardant le passage par la corbeille pour les fichiers plus petits (y compris dans une sélection mixte, avec un bouton dédié *« Corbeille uniquement (petits fichiers) »*). Si l'envoi à la corbeille échoue malgré tout (corbeille pleine ou désactivée), aucune suppression automatique n'a lieu : une proposition explicite est affichée.
 - **Double garde-fou** pour les actions irréversibles (*Destructeur* et *Vider la corbeille*).
 - **Protection des dossiers système et personnels** : chemins relatifs, chemins avec `..`, préfixes Windows `\\?\`, casse Windows (`C:\Users\...`), dossiers système (`Windows`, `Program Files`, `Users`, etc.) et vos propres exclusions sont refusés.
 - **Liens symboliques et jonctions NTFS non suivis**.

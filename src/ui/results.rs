@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::actions::open_in_file_manager;
-use crate::models::{FilterMode, Item, SkippedEntry, SortField, Tab, format_unix_ts, human_size};
+use crate::models::{
+    FilterMode, Item, LARGE_TRASH_THRESHOLD_BYTES, SkippedEntry, SortField, Tab, format_unix_ts,
+    human_size,
+};
 use crate::ui::theme::{Palette, pill};
 
 pub struct ResultsViewState {
@@ -201,6 +204,22 @@ pub fn show_results(
                         (palette.text, palette.card)
                     };
                     pill(ui, &item.info, fg, bg);
+
+                    if item.size >= LARGE_TRASH_THRESHOLD_BYTES
+                        && !matches!(tab, Tab::Startup | Tab::Organize | Tab::Disk)
+                    {
+                        let badge_resp = ui.horizontal(|ui| {
+                            pill(
+                                ui,
+                                "≥ 4 Go · hors corbeille",
+                                palette.review,
+                                palette.review_bg,
+                            );
+                        });
+                        badge_resp.response.on_hover_text(
+                            "Trop volumineux pour la corbeille Windows : une confirmation explicite de suppression définitive sera demandée.",
+                        );
+                    }
 
                     if tab == Tab::Disk && item.info == "Dossier" && ui.button("Ouvrir").clicked() {
                         open_folder = Some(item.path.clone());

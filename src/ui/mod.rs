@@ -21,9 +21,9 @@ use crate::config::{
     check_reminder_status, load_config, push_undo_batch, record_history_entry, save_config,
 };
 use crate::models::{
-    ActionKind, AppConfig, DashboardSummary, HistoryEntry, Item, ReminderStatus, ScanOptions,
-    SkippedEntry, TABS, Tab, ThemeMode, WorkerMsg, human_size, now_timestamp_string, now_unix_secs,
-    tab_meta,
+    ActionKind, AppConfig, DashboardSummary, HistoryEntry, Item, LARGE_TRASH_THRESHOLD_BYTES,
+    ReminderStatus, ScanOptions, SkippedEntry, TABS, Tab, ThemeMode, WorkerMsg, human_size,
+    now_timestamp_string, now_unix_secs, tab_meta,
 };
 use crate::organize::undo_organize_batch;
 use crate::scanners::{scan, scan_dashboard_summary};
@@ -39,6 +39,7 @@ pub struct CleanerApp {
     folder: PathBuf,
     items: Vec<Item>,
     skipped: Vec<SkippedEntry>,
+    pending_permanent_fallback: Vec<Item>,
     results_view: ResultsViewState,
     similar_view: SimilarViewState,
     organize_view: OrganizeViewState,
@@ -71,6 +72,7 @@ impl CleanerApp {
             folder,
             items: Vec::new(),
             skipped: Vec::new(),
+            pending_permanent_fallback: Vec::new(),
             results_view: ResultsViewState::default(),
             similar_view: SimilarViewState::default(),
             organize_view: OrganizeViewState::default(),
@@ -151,6 +153,7 @@ impl CleanerApp {
         }
         self.items.clear();
         self.skipped.clear();
+        self.pending_permanent_fallback.clear();
         self.similar_view.clear_cache();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_worker = Arc::clone(&cancel);
@@ -241,12 +244,15 @@ impl CleanerApp {
                         self.config.undo_history = history;
                     }
                     if (report.action_label == ActionKind::Trash.label()
-                        || report.action_label == ActionKind::EmptyBin.label())
+                        || report.action_label == ActionKind::EmptyBin.label()
+                        || report.action_label == ActionKind::PermanentDelete.label()
+                        || report.action_label == "Mise à la corbeille + suppression définitive")
                         && (report.processed_count > 0 || report.skipped.is_empty())
                     {
                         self.config.last_cleanup_ts = Some(now_unix_secs());
                         self.config.reminder.snoozed_until_ts = None;
                     }
+                    self.pending_permanent_fallback = report.trash_failed_items;
                     record_history_entry(
                         &mut self.config,
                         HistoryEntry {
@@ -300,6 +306,7 @@ impl CleanerApp {
             self.tab = next;
             self.items.clear();
             self.skipped.clear();
+            self.pending_permanent_fallback.clear();
             self.similar_view.clear_cache();
             self.results_view.search.clear();
             self.results_view.filter = crate::models::FilterMode::All;
@@ -556,17 +563,28 @@ impl CleanerApp {
 
     fn confirmation(&mut self, ctx: &egui::Context, palette: &Palette) {
         let Some(action) = self.confirm else { return };
-        let count = self.items.iter().filter(|i| i.checked).count();
-        let size: u64 = self
-            .items
+        let target_items: Vec<Item> = if action == ActionKind::PermanentDelete {
+            self.pending_permanent_fallback.clone()
+        } else {
+            self.items.iter().filter(|i| i.checked).cloned().collect()
+        };
+        let (small_items, large_items): (Vec<Item>, Vec<Item>) = if action == ActionKind::Trash {
+            target_items
+                .iter()
+                .cloned()
+                .partition(|i| i.size < LARGE_TRASH_THRESHOLD_BYTES)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let has_large_in_trash = action == ActionKind::Trash && !large_items.is_empty();
+        let needs_explicit_ack = action.is_irreversible() || has_large_in_trash;
+
+        let count = target_items.len();
+        let size: u64 = target_items.iter().map(|i| i.size).sum();
+        let large_count = large_items.len();
+        let large_size: u64 = large_items.iter().map(|i| i.size).sum();
+        let preview_lines: Vec<String> = target_items
             .iter()
-            .filter(|i| i.checked)
-            .map(|i| i.size)
-            .sum();
-        let preview_lines: Vec<String> = self
-            .items
-            .iter()
-            .filter(|i| i.checked)
             .take(100)
             .map(|item| {
                 if action == ActionKind::Organize
@@ -578,14 +596,38 @@ impl CleanerApp {
                         .display();
                     let name = item.path.file_name().unwrap_or_default().to_string_lossy();
                     format!("• {name} → {rel}")
+                } else if has_large_in_trash {
+                    let tag = if item.size >= LARGE_TRASH_THRESHOLD_BYTES {
+                        "[Définitif]"
+                    } else {
+                        "[Corbeille]"
+                    };
+                    format!(
+                        "• {tag} {} ({})",
+                        item.path.display(),
+                        human_size(item.size)
+                    )
                 } else {
                     format!("• {} ({})", item.path.display(), human_size(item.size))
                 }
             })
             .collect();
         let question = match action {
+            ActionKind::Trash if has_large_in_trash && small_items.is_empty() => format!(
+                "Supprimer DÉFINITIVEMENT {large_count} élément(s) volumineux ({}) ?",
+                human_size(large_size)
+            ),
+            ActionKind::Trash if has_large_in_trash => format!(
+                "{} élément(s) iront à la corbeille, et {large_count} élément(s) volumineux ({}) seront supprimés DÉFINITIVEMENT.",
+                small_items.len(),
+                human_size(large_size)
+            ),
             ActionKind::Trash => format!(
                 "Mettre {count} élément(s) ({}) à la corbeille ?",
+                human_size(size)
+            ),
+            ActionKind::PermanentDelete => format!(
+                "Supprimer DÉFINITIVEMENT {count} élément(s) ({}) sans corbeille ?",
                 human_size(size)
             ),
             ActionKind::Organize => {
@@ -602,16 +644,24 @@ impl CleanerApp {
         };
 
         let mut confirmed = false;
+        let mut confirmed_small_only = false;
         let mut cancelled = false;
         egui::Window::new("Aperçu et confirmation")
             .collapsible(false)
             .resizable(false)
-            .default_width(520.0)
+            .default_width(560.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.label(egui::RichText::new(question).size(15.0).strong());
                 ui.add_space(4.0);
-                if action == ActionKind::Trash {
+                if has_large_in_trash {
+                    pill(
+                        ui,
+                        "Les fichiers de 4 Go ou plus ne tiennent pas dans la corbeille Windows.",
+                        palette.caution,
+                        palette.caution_bg,
+                    );
+                } else if action == ActionKind::Trash {
                     pill(
                         ui,
                         "Sécurité : les éléments iront dans la corbeille (récupérables).",
@@ -650,30 +700,50 @@ impl CleanerApp {
                         });
                 }
 
-                if action.is_irreversible() {
+                if needs_explicit_ack {
                     ui.add_space(6.0);
-                    ui.checkbox(
-                        &mut self.confirm_irreversible_ack,
-                        "Je comprends que cette action est définitive et irréversible.",
-                    );
+                    let ack_text = if has_large_in_trash {
+                        format!(
+                            "Je confirme la suppression définitive des {large_count} élément(s) volumineux ({}) sans passer par la corbeille.",
+                            human_size(large_size)
+                        )
+                    } else {
+                        "Je comprends que cette action est définitive et irréversible.".to_string()
+                    };
+                    ui.checkbox(&mut self.confirm_irreversible_ack, ack_text);
                 }
 
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Annuler").clicked() {
                         cancelled = true;
                     }
-                    let can_confirm = !action.is_irreversible() || self.confirm_irreversible_ack;
-                    let confirm_btn = if action.is_irreversible() {
+                    if has_large_in_trash
+                        && !small_items.is_empty()
+                        && ui.button("Corbeille uniquement (petits fichiers)").clicked()
+                    {
+                        confirmed_small_only = true;
+                    }
+                    let can_confirm = !needs_explicit_ack || self.confirm_irreversible_ack;
+                    let confirm_label = if has_large_in_trash && !small_items.is_empty() {
+                        "Confirmer (suppression définitive incluse)"
+                    } else if has_large_in_trash || action == ActionKind::PermanentDelete {
+                        "Supprimer définitivement"
+                    } else if action.is_irreversible() {
+                        "Confirmer définitivement"
+                    } else {
+                        "Confirmer"
+                    };
+                    let confirm_btn = if needs_explicit_ack {
                         egui::Button::new(
-                            egui::RichText::new("Confirmer définitivement")
+                            egui::RichText::new(confirm_label)
                                 .color(Color32::WHITE)
                                 .strong(),
                         )
                         .fill(palette.caution)
                     } else {
                         egui::Button::new(
-                            egui::RichText::new("Confirmer")
+                            egui::RichText::new(confirm_label)
                                 .color(Color32::WHITE)
                                 .strong(),
                         )
@@ -688,15 +758,36 @@ impl CleanerApp {
         if cancelled {
             self.confirm = None;
             self.confirm_irreversible_ack = false;
+        } else if confirmed_small_only {
+            self.confirm = None;
+            self.confirm_irreversible_ack = false;
+            let totals = self.group_totals();
+            let excluded = self.config.excluded_dirs.clone();
+            self.spawn("Mise à la corbeille…", None, move |sender| {
+                let _ = sender.send(WorkerMsg::ActionDone(perform_action(
+                    ActionKind::Trash,
+                    small_items,
+                    &totals,
+                    &excluded,
+                    false,
+                )));
+            });
         } else if confirmed {
             self.confirm = None;
             self.confirm_irreversible_ack = false;
-            let selected: Vec<Item> = self.items.iter().filter(|i| i.checked).cloned().collect();
             let totals = self.group_totals();
             let excluded = self.config.excluded_dirs.clone();
+            let allow_permanent = has_large_in_trash || action == ActionKind::PermanentDelete;
+            if action == ActionKind::PermanentDelete {
+                self.pending_permanent_fallback.clear();
+            }
             self.spawn("Opération en cours…", None, move |sender| {
                 let _ = sender.send(WorkerMsg::ActionDone(perform_action(
-                    action, selected, &totals, &excluded,
+                    action,
+                    target_items,
+                    &totals,
+                    &excluded,
+                    allow_permanent,
                 )));
             });
         }
@@ -751,6 +842,29 @@ impl eframe::App for CleanerApp {
                     }
                 });
                 show_skipped_panel(ui, &palette, &self.skipped);
+                if !busy && !self.pending_permanent_fallback.is_empty() {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let fallback_count = self.pending_permanent_fallback.len();
+                        let fallback_bytes: u64 =
+                            self.pending_permanent_fallback.iter().map(|i| i.size).sum();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{fallback_count} élément(s) ({}) n'ont pas pu être envoyés à la corbeille.",
+                                human_size(fallback_bytes)
+                            ))
+                            .color(palette.review)
+                            .strong(),
+                        );
+                        if ui.button("Supprimer définitivement…").clicked() {
+                            self.confirm = Some(ActionKind::PermanentDelete);
+                            self.confirm_irreversible_ack = false;
+                        }
+                        if ui.button("Ignorer").clicked() {
+                            self.pending_permanent_fallback.clear();
+                        }
+                    });
+                }
             });
 
         egui::CentralPanel::default()

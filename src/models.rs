@@ -259,9 +259,12 @@ pub struct ScanReport {
     pub scanned_count: usize,
 }
 
+pub const LARGE_TRASH_THRESHOLD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActionKind {
     Trash,
+    PermanentDelete,
     Organize,
     Shred,
     EmptyBin,
@@ -271,6 +274,7 @@ impl ActionKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Trash => "Mise à la corbeille",
+            Self::PermanentDelete => "Suppression définitive",
             Self::Organize => "Rangement",
             Self::Shred => "Destruction définitive",
             Self::EmptyBin => "Vidage de la corbeille",
@@ -278,7 +282,7 @@ impl ActionKind {
     }
 
     pub fn is_irreversible(self) -> bool {
-        matches!(self, Self::Shred | Self::EmptyBin)
+        matches!(self, Self::Shred | Self::EmptyBin | Self::PermanentDelete)
     }
 }
 
@@ -386,6 +390,7 @@ pub struct ActionReport {
     pub status: String,
     pub removed: Vec<PathBuf>,
     pub skipped: Vec<SkippedEntry>,
+    pub trash_failed_items: Vec<Item>,
     pub processed_count: usize,
     pub freed_bytes: u64,
     pub undo_batch: Option<UndoBatch>,
