@@ -132,10 +132,10 @@ pub const TABS: [TabMeta; 13] = [
     TabMeta {
         tab: Tab::Startup,
         label: "Démarrage",
-        description: "Affiche les programmes lancés au démarrage en lecture seule (aucune modification du registre).",
+        description: "Activez ou désactivez les programmes lancés au démarrage de Windows (100 % réversible, sans désinstaller).",
         risk: RiskLevel::Safe,
         section: "Facile · Sûr",
-        beginner_tip: "Consultation seule : impossible de supprimer ou casser quoi que ce soit dans cet onglet.",
+        beginner_tip: "Désactiver un programme ici ne le supprime pas : il ne se lancera juste plus tout seul à l'allumage. Laissez les éléments « Dangereux » (sécurité/pilotes) activés.",
     },
     TabMeta {
         tab: Tab::Duplicates,
@@ -486,6 +486,12 @@ pub enum WorkerMsg {
     ScanDone(ScanReport),
     ActionDone(ActionReport),
     DashboardDone(DashboardSummary),
+    StartupDone(Vec<crate::startup::StartupEntry>),
+    StartupToggled {
+        action_label: String,
+        result: Result<String, String>,
+        entries: Vec<crate::startup::StartupEntry>,
+    },
 }
 
 #[derive(Clone, Debug)]

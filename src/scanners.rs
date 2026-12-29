@@ -237,7 +237,7 @@ pub fn scan(
 ) -> ScanReport {
     let mut progress = ProgressReporter::new(on_progress);
     let mut report = match options.tab {
-        Tab::Dashboard | Tab::Settings => ScanReport::default(),
+        Tab::Dashboard | Tab::Settings | Tab::Startup => ScanReport::default(),
         Tab::Clean => scan_clean(&options.excluded_dirs, cancel, &mut progress),
         Tab::Duplicates => {
             return scan_duplicates(
@@ -333,7 +333,6 @@ pub fn scan(
             &options.excluded_dirs,
             cancel,
         ),
-        Tab::Startup => scan_startup(),
         Tab::Shred => ScanReport::default(),
     };
     report.items.sort_by_key(|a| std::cmp::Reverse(a.size));
@@ -897,48 +896,6 @@ fn scan_disk(
         report
             .items
             .push(Item::new(path, size, label, false).with_modified(file_modified_ts(&meta)));
-    }
-    report
-}
-
-fn scan_startup() -> ScanReport {
-    let mut report = ScanReport::default();
-    let mut folders = Vec::new();
-    if let Some(config) = dirs::config_dir() {
-        folders.push(config.join("autostart"));
-        folders.push(config.join("Microsoft/Windows/Start Menu/Programs/Startup"));
-    }
-    if let Some(home) = dirs::home_dir() {
-        folders.push(home.join("Library/LaunchAgents"));
-    }
-    for folder in folders {
-        if let Ok(entries) = fs::read_dir(folder) {
-            for entry in entries.filter_map(Result::ok) {
-                report
-                    .items
-                    .push(Item::new(entry.path(), 0, "Dossier de démarrage", false));
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        for root in ["HKCU", "HKLM"] {
-            let key = format!("{root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-            let output = std::process::Command::new("reg")
-                .args(["query", key.as_str()])
-                .creation_flags(0x0800_0000)
-                .output();
-            if let Ok(output) = output {
-                for line in String::from_utf8_lossy(&output.stdout).lines() {
-                    if line.contains("REG_") {
-                        report
-                            .items
-                            .push(Item::new(PathBuf::from(line.trim()), 0, root, false));
-                    }
-                }
-            }
-        }
     }
     report
 }

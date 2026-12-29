@@ -1,11 +1,11 @@
 # UltimateRustCleaner
 
-Application de bureau écrite en **Rust** (`eframe` / `egui`) pour analyser, nettoyer et ranger vos fichiers sous Windows en toute sécurité. **100 % locale** : aucun envoi de données sur Internet, aucune modification du registre Windows et aucun « booster de RAM ».
+Application de bureau écrite en **Rust** (`eframe` / `egui`) pour analyser, nettoyer et ranger vos fichiers sous Windows en toute sécurité. **100 % locale** : aucun envoi de données sur Internet et aucun « booster de RAM ».
 
 ## Nouveautés et fonctionnalités
 
 - **Tableau de bord** : affiche l'espace disque disponible de chaque lecteur, l'espace récupérable estimé, la dernière action enregistrée et un bouton **Analyser maintenant**.
-- **Interface moderne (Clair / Sombre)** : menu latéral avec icônes vectorielles nettes, badge de niveau de risque sur chaque onglet (**Sûr**, **À vérifier**, **Prudence**), recherche instantanée, filtres (*Tous / Cochés / Non cochés*), tri (*Taille, Nom, Information, Date*), total de sélection affiché en permanence et bouton **Emplacement** (ouvre l'Explorateur Windows directement sur le fichier).
+- **Interface moderne (Clair / Sombre — thème Claude Code Dark)** : menu latéral regroupé avec icônes vectorielles nettes, police monospace `Cascadia Mono`, badge et filtres de niveau de risque par fichier (**Facile · Sûr**, **Moyen · À vérifier**, **Dangereux**), guide débutant sur le tableau de bord et dans chaque onglet, bouton **Cocher uniquement les faciles**, recherche instantanée, tri (*Taille, Risque, Nom, Information, Date*), total de sélection affiché en permanence et bouton **Emplacement** (ouvre l'Explorateur Windows directement sur le fichier).
 - **Analyses rapides en arrière-plan** : la fenêtre reste fluide pendant l'analyse, avec barre de progression, compteur d'éléments parcourus et bouton **Annuler**.
 - **Nettoyage** *(Sûr)* : détecte les fichiers temporaires de plus de 24 h (en vérifiant l'activité récente des sous-dossiers) et les caches courants des navigateurs et outils de développement. Option pour vider la corbeille avec double confirmation.
 - **Doublons** *(À vérifier)* : recherche ultra-rapide en **3 étapes** :
@@ -22,7 +22,7 @@ Application de bureau écrite en **Rust** (`eframe` / `egui`) pour analyser, net
   - règles personnalisées (extensions, mot-clé dans le nom, dossier cible, option par mois) testées avant les catégories par défaut,
   - **mode Simulation** affichant chaque déplacement prévu (`fichier → destination`) avant de toucher au disque,
   - **annulation persistante** (survit même au redémarrage) qui remet les fichiers en place sans écraser les conflits et supprime uniquement les dossiers vides créés.
-- **Démarrage** *(Sûr)* : affiche les programmes lancés au démarrage en **lecture seule** (aucune modification du registre Windows).
+- **Démarrage** *(Facile · Sûr)* : liste les programmes lancés au démarrage avec badge de risque et explication simple, permet de **désactiver ou réactiver en un clic** les entrées utilisateur (via `StartupApproved\Run` ou le dossier Démarrage, sans jamais supprimer de clé ni désinstaller), et offre un accès direct aux **Paramètres Windows** et au **Gestionnaire des tâches** pour les entrées système (`HKLM`).
 - **Destructeur** *(Prudence)* : suppression définitive avec écrasement préalable, protégée par une **double confirmation** obligatoire (non garantie sur un SSD).
 - **Paramètres & Historique** *(Sûr)* :
   - liste de **dossiers à ne jamais toucher**,
@@ -51,6 +51,7 @@ src/
 ├── safety.rs          # Normalisation Windows, exclusions et verrou doublons
 ├── scanners.rs        # Analyses annulables avec progression et doublons en 3 étapes
 ├── similar_photos.rs  # Empreinte visuelle dHash locale et chargement de miniatures
+├── startup.rs         # Liste, classification et activation/désactivation au démarrage
 ├── organize.rs        # Règles personnalisées, simulation, rangement et annulation
 ├── actions.rs         # Corbeille, destructeur, ouverture Explorateur et export CSV
 └── ui/                # Interface graphique (thème, tableau de bord, graphique, vues)

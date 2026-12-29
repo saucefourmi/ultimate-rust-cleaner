@@ -4,6 +4,7 @@ mod organize_view;
 mod results;
 mod settings_view;
 mod similar_view;
+mod startup_view;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
@@ -28,10 +29,15 @@ use crate::models::{
 use crate::organize::undo_organize_batch;
 use crate::safety::assess_item_risk;
 use crate::scanners::{scan, scan_dashboard_summary};
+use crate::startup::{
+    StartupEntry, list_startup_entries, open_task_manager, open_windows_startup_settings,
+    toggle_startup_entry,
+};
 use crate::ui::dashboard::DashboardAction;
 use crate::ui::organize_view::{OrganizeAction, OrganizeParams, OrganizeViewState, show_organize};
 use crate::ui::results::{ResultsViewState, show_results, show_skipped_panel};
 use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
+use crate::ui::startup_view::{StartupAction, StartupViewState, show_startup};
 pub use crate::ui::theme::configure_fonts;
 use crate::ui::theme::{
     Palette, apply_theme, draw_nav_icon, pill, risk_badge_with_tip, risk_color,
@@ -47,6 +53,8 @@ pub struct CleanerApp {
     results_view: ResultsViewState,
     similar_view: SimilarViewState,
     organize_view: OrganizeViewState,
+    startup_entries: Vec<StartupEntry>,
+    startup_view: StartupViewState,
     dashboard_summary: Option<DashboardSummary>,
     receiver: Option<Receiver<WorkerMsg>>,
     cancel_flag: Option<Arc<AtomicBool>>,
@@ -80,6 +88,8 @@ impl CleanerApp {
             results_view: ResultsViewState::default(),
             similar_view: SimilarViewState::default(),
             organize_view: OrganizeViewState::default(),
+            startup_entries: Vec::new(),
+            startup_view: StartupViewState::default(),
             dashboard_summary: None,
             receiver: None,
             cancel_flag: None,
@@ -124,6 +134,17 @@ impl CleanerApp {
         self.progress_fraction = None;
         self.status = status.into();
         std::thread::spawn(move || job(sender));
+    }
+
+    fn start_startup_scan(&mut self) {
+        self.spawn(
+            "Lecture des programmes au démarrage…",
+            None,
+            move |sender| {
+                let entries = list_startup_entries();
+                let _ = sender.send(WorkerMsg::StartupDone(entries));
+            },
+        );
     }
 
     fn start_dashboard_scan(&mut self) {
@@ -274,6 +295,42 @@ impl CleanerApp {
                     finished = true;
                     break;
                 }
+                Ok(WorkerMsg::StartupDone(entries)) => {
+                    let enabled = entries.iter().filter(|e| e.enabled).count();
+                    self.status = format!(
+                        "{} programme(s) au démarrage ({enabled} activé(s)).",
+                        entries.len()
+                    );
+                    self.startup_entries = entries;
+                    finished = true;
+                    break;
+                }
+                Ok(WorkerMsg::StartupToggled {
+                    action_label,
+                    result,
+                    entries,
+                }) => {
+                    self.startup_entries = entries;
+                    let (details, processed, errors) = match result {
+                        Ok(msg) => (msg, 1usize, 0usize),
+                        Err(err) => (err, 0usize, 1usize),
+                    };
+                    record_history_entry(
+                        &mut self.config,
+                        HistoryEntry {
+                            timestamp: now_timestamp_string(),
+                            action: action_label,
+                            processed_count: processed,
+                            freed_bytes: 0,
+                            error_count: errors,
+                            details: details.clone(),
+                        },
+                    );
+                    self.status = details;
+                    self.persist_config();
+                    finished = true;
+                    break;
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(80));
                     break;
@@ -315,7 +372,11 @@ impl CleanerApp {
             self.results_view.search.clear();
             self.results_view.filter = crate::models::FilterMode::All;
             self.results_view.risk_filter = RiskFilter::All;
-            self.status = "Prêt.".into();
+            if next == Tab::Startup {
+                self.start_startup_scan();
+            } else {
+                self.status = "Prêt.".into();
+            }
         }
     }
 
@@ -1046,6 +1107,58 @@ impl eframe::App for CleanerApp {
                 }
 
                 ui.add_enabled_ui(enabled, |ui| {
+                    if self.tab == Tab::Startup {
+                        let mut feedback = None;
+                        let startup_act = show_startup(
+                            ui,
+                            &palette,
+                            &self.startup_entries,
+                            &mut self.startup_view,
+                            &mut feedback,
+                        );
+                        if let Some(msg) = feedback {
+                            self.status = msg;
+                        }
+                        if let Some(act) = startup_act {
+                            match act {
+                                StartupAction::Refresh => self.start_startup_scan(),
+                                StartupAction::Toggle(idx) => {
+                                    if let Some(entry) = self.startup_entries.get(idx).cloned() {
+                                        let label = if entry.enabled {
+                                            "Désactivation au démarrage".to_string()
+                                        } else {
+                                            "Réactivation au démarrage".to_string()
+                                        };
+                                        self.spawn(
+                                            "Modification du démarrage…",
+                                            None,
+                                            move |sender| {
+                                                let result = toggle_startup_entry(&entry);
+                                                let entries = list_startup_entries();
+                                                let _ = sender.send(WorkerMsg::StartupToggled {
+                                                    action_label: label,
+                                                    result,
+                                                    entries,
+                                                });
+                                            },
+                                        );
+                                    }
+                                }
+                                StartupAction::OpenWindowsSettings => {
+                                    if let Err(err) = open_windows_startup_settings() {
+                                        self.status = err;
+                                    }
+                                }
+                                StartupAction::OpenTaskManager => {
+                                    if let Err(err) = open_task_manager() {
+                                        self.status = err;
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
+
                     if self.tab == Tab::Organize {
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("Choisir un dossier").clicked()
