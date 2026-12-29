@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::models::{AppConfig, HistoryEntry, UndoBatch, format_io_error};
+use crate::models::{AppConfig, HistoryEntry, ReminderStatus, UndoBatch, format_io_error};
 
 const MAX_HISTORY_ENTRIES: usize = 200;
 const MAX_UNDO_BATCHES: usize = 20;
@@ -60,6 +60,27 @@ pub fn push_undo_batch(cfg: &mut AppConfig, batch: UndoBatch) {
     if cfg.undo_history.len() > MAX_UNDO_BATCHES {
         let excess = cfg.undo_history.len() - MAX_UNDO_BATCHES;
         cfg.undo_history.drain(0..excess);
+    }
+}
+
+pub fn check_reminder_status(cfg: &AppConfig, now_ts: i64) -> ReminderStatus {
+    if !cfg.reminder.enabled {
+        return ReminderStatus::NotDue;
+    }
+    if let Some(snooze_until) = cfg.reminder.snoozed_until_ts
+        && now_ts < snooze_until
+    {
+        return ReminderStatus::NotDue;
+    }
+    let Some(last_ts) = cfg.last_cleanup_ts else {
+        return ReminderStatus::DueNeverCleaned;
+    };
+    let elapsed_secs = now_ts.saturating_sub(last_ts).max(0) as u64;
+    let interval_secs = u64::from(cfg.reminder.interval_days.max(1)).saturating_mul(86_400);
+    if elapsed_secs >= interval_secs {
+        ReminderStatus::DueAfterDays(elapsed_secs / 86_400)
+    } else {
+        ReminderStatus::NotDue
     }
 }
 
@@ -133,5 +154,41 @@ mod tests {
         let res = load_config_from(&path);
         assert!(res.is_err());
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn test_check_reminder_status() {
+        let now = 1_700_000_000_i64;
+        let mut cfg = AppConfig::default();
+        assert_eq!(check_reminder_status(&cfg, now), ReminderStatus::NotDue);
+
+        cfg.reminder.enabled = true;
+        cfg.reminder.interval_days = 14;
+        assert_eq!(
+            check_reminder_status(&cfg, now),
+            ReminderStatus::DueNeverCleaned
+        );
+
+        // Nettoyé il y a 5 jours : pas encore dû.
+        cfg.last_cleanup_ts = Some(now - 5 * 86_400);
+        assert_eq!(check_reminder_status(&cfg, now), ReminderStatus::NotDue);
+
+        // Nettoyé il y a 20 jours : rappel dû.
+        cfg.last_cleanup_ts = Some(now - 20 * 86_400);
+        assert_eq!(
+            check_reminder_status(&cfg, now),
+            ReminderStatus::DueAfterDays(20)
+        );
+
+        // Reporté pour 3 jours : pas dû pour l'instant.
+        cfg.reminder.snoozed_until_ts = Some(now + 3 * 86_400);
+        assert_eq!(check_reminder_status(&cfg, now), ReminderStatus::NotDue);
+
+        // Report expiré : de nouveau dû.
+        cfg.reminder.snoozed_until_ts = Some(now - 10);
+        assert_eq!(
+            check_reminder_status(&cfg, now),
+            ReminderStatus::DueAfterDays(20)
+        );
     }
 }

@@ -2,6 +2,7 @@ mod dashboard;
 mod disk_chart;
 mod organize_view;
 mod results;
+mod settings_view;
 mod similar_view;
 mod theme;
 
@@ -16,10 +17,13 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, Rounding, Vec2};
 
 use crate::actions::{format_csv, perform_action};
-use crate::config::{load_config, push_undo_batch, record_history_entry, save_config};
+use crate::config::{
+    check_reminder_status, load_config, push_undo_batch, record_history_entry, save_config,
+};
 use crate::models::{
-    ActionKind, AppConfig, DashboardSummary, HistoryEntry, Item, ScanOptions, SkippedEntry, TABS,
-    Tab, ThemeMode, WorkerMsg, human_size, now_timestamp_string, tab_meta,
+    ActionKind, AppConfig, DashboardSummary, HistoryEntry, Item, ReminderStatus, ScanOptions,
+    SkippedEntry, TABS, Tab, ThemeMode, WorkerMsg, human_size, now_timestamp_string, now_unix_secs,
+    tab_meta,
 };
 use crate::organize::undo_organize_batch;
 use crate::scanners::{scan, scan_dashboard_summary};
@@ -236,6 +240,13 @@ impl CleanerApp {
                     if let Some(history) = report.replaced_undo_history {
                         self.config.undo_history = history;
                     }
+                    if (report.action_label == ActionKind::Trash.label()
+                        || report.action_label == ActionKind::EmptyBin.label())
+                        && (report.processed_count > 0 || report.skipped.is_empty())
+                    {
+                        self.config.last_cleanup_ts = Some(now_unix_secs());
+                        self.config.reminder.snoozed_until_ts = None;
+                    }
                     record_history_entry(
                         &mut self.config,
                         HistoryEntry {
@@ -296,7 +307,13 @@ impl CleanerApp {
         }
     }
 
-    fn sidebar(&mut self, ctx: &egui::Context, palette: &Palette, enabled: bool) {
+    fn sidebar(
+        &mut self,
+        ctx: &egui::Context,
+        palette: &Palette,
+        enabled: bool,
+        reminder_due: bool,
+    ) {
         egui::SidePanel::left("sidebar")
             .resizable(false)
             .exact_width(220.0)
@@ -356,6 +373,13 @@ impl CleanerApp {
                                 egui::FontId::proportional(13.5),
                                 fg,
                             );
+                            if meta.tab == Tab::Dashboard && reminder_due {
+                                ui.painter().circle_filled(
+                                    egui::Pos2::new(rect.right() - 10.0, rect.center().y),
+                                    4.0,
+                                    palette.review,
+                                );
+                            }
                             if resp.clicked() {
                                 self.switch_tab(meta.tab);
                             }
@@ -689,8 +713,10 @@ impl eframe::App for CleanerApp {
         let palette = Palette::for_mode(self.config.theme);
         let busy = self.receiver.is_some();
         let enabled = !busy && self.confirm.is_none();
+        let reminder_status = check_reminder_status(&self.config, now_unix_secs());
+        let reminder_due = reminder_status != ReminderStatus::NotDue;
 
-        self.sidebar(ctx, &palette, enabled);
+        self.sidebar(ctx, &palette, enabled, reminder_due);
 
         egui::TopBottomPanel::bottom("status")
             .frame(
@@ -736,12 +762,23 @@ impl eframe::App for CleanerApp {
             .show(ctx, |ui| {
                 if self.tab == Tab::Dashboard {
                     let last = self.config.action_history.first();
-                    if let Some(act) =
-                        dashboard::show(ui, &palette, self.dashboard_summary.as_ref(), last, busy)
-                    {
+                    if let Some(act) = dashboard::show(
+                        ui,
+                        &palette,
+                        self.dashboard_summary.as_ref(),
+                        last,
+                        reminder_status,
+                        busy,
+                    ) {
                         match act {
                             DashboardAction::AnalyzeNow => self.start_dashboard_scan(),
                             DashboardAction::OpenTab(tab) => self.switch_tab(tab),
+                            DashboardAction::SnoozeReminder => {
+                                self.config.reminder.snoozed_until_ts =
+                                    Some(now_unix_secs() + 3 * 86_400);
+                                self.persist_config();
+                                self.status = "Rappel reporté de 3 jours.".into();
+                            }
                         }
                     }
                     return;
@@ -756,6 +793,13 @@ impl eframe::App for CleanerApp {
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(4.0);
+
+                if self.tab == Tab::Settings {
+                    if settings_view::show_settings(ui, &palette, &mut self.config) {
+                        self.persist_config();
+                    }
+                    return;
+                }
 
                 ui.add_enabled_ui(enabled, |ui| {
                     if self.tab == Tab::Organize {

@@ -17,6 +17,7 @@ pub enum Tab {
     Organize,
     Startup,
     Shred,
+    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,7 +44,7 @@ pub struct TabMeta {
     pub risk: RiskLevel,
 }
 
-pub const TABS: [TabMeta; 12] = [
+pub const TABS: [TabMeta; 13] = [
     TabMeta {
         tab: Tab::Dashboard,
         label: "Tableau de bord",
@@ -115,6 +116,12 @@ pub const TABS: [TabMeta; 12] = [
         label: "Destructeur",
         description: "Écrase puis supprime définitivement les fichiers choisis (irréversible, non garanti sur SSD).",
         risk: RiskLevel::Caution,
+    },
+    TabMeta {
+        tab: Tab::Settings,
+        label: "Paramètres & Historique",
+        description: "Gérez vos dossiers protégés, les rappels de nettoyage (sans suppression automatique) et l'historique.",
+        risk: RiskLevel::Safe,
     },
 ];
 
@@ -305,6 +312,31 @@ pub struct CustomRule {
     pub by_month: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReminderConfig {
+    pub enabled: bool,
+    pub interval_days: u32,
+    pub snoozed_until_ts: Option<i64>,
+}
+
+impl Default for ReminderConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_days: 14,
+            snoozed_until_ts: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReminderStatus {
+    NotDue,
+    DueNeverCleaned,
+    DueAfterDays(u64),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
     Light,
@@ -323,6 +355,8 @@ pub struct AppConfig {
     pub similar_threshold: u32,
     pub excluded_dirs: Vec<PathBuf>,
     pub custom_rules: Vec<CustomRule>,
+    pub reminder: ReminderConfig,
+    pub last_cleanup_ts: Option<i64>,
     pub undo_history: Vec<UndoBatch>,
     pub action_history: Vec<HistoryEntry>,
 }
@@ -338,6 +372,8 @@ impl Default for AppConfig {
             similar_threshold: 8,
             excluded_dirs: Vec::new(),
             custom_rules: Vec::new(),
+            reminder: ReminderConfig::default(),
+            last_cleanup_ts: None,
             undo_history: Vec::new(),
             action_history: Vec::new(),
         }

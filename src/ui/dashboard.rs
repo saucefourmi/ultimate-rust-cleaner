@@ -1,11 +1,12 @@
-use eframe::egui::{self, Color32, Rounding, Vec2};
+use eframe::egui::{self, Color32, Rounding, Stroke, Vec2};
 
-use crate::models::{DashboardSummary, HistoryEntry, Tab, human_size, tab_meta};
+use crate::models::{DashboardSummary, HistoryEntry, ReminderStatus, Tab, human_size, tab_meta};
 use crate::ui::theme::{Palette, card_frame, risk_badge};
 
 pub enum DashboardAction {
     AnalyzeNow,
     OpenTab(Tab),
+    SnoozeReminder,
 }
 
 pub fn show(
@@ -13,6 +14,7 @@ pub fn show(
     palette: &Palette,
     summary: Option<&DashboardSummary>,
     last_action: Option<&HistoryEntry>,
+    reminder_status: ReminderStatus,
     busy: bool,
 ) -> Option<DashboardAction> {
     let mut action = None;
@@ -48,6 +50,35 @@ pub fn show(
         });
 
         ui.add_space(12.0);
+
+        if reminder_status != ReminderStatus::NotDue {
+            let msg = match reminder_status {
+                ReminderStatus::DueNeverCleaned => {
+                    "Rappel de nettoyage : aucune analyse ou nettoyage enregistré depuis l'activation du rappel.".to_string()
+                }
+                ReminderStatus::DueAfterDays(days) => {
+                    format!("Rappel de nettoyage : votre dernier nettoyage remonte à {days} jour(s). Aucune suppression ne sera faite automatiquement.")
+                }
+                ReminderStatus::NotDue => String::new(),
+            };
+            egui::Frame::none()
+                .fill(palette.review_bg)
+                .stroke(Stroke::new(1.0_f32, palette.review))
+                .rounding(Rounding::same(10.0))
+                .inner_margin(egui::Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(msg).color(palette.text).strong());
+                        if ui.add_enabled(!busy, egui::Button::new("Analyser maintenant")).clicked() {
+                            action = Some(DashboardAction::AnalyzeNow);
+                        }
+                        if ui.button("Me rappeler dans 3 jours").clicked() {
+                            action = Some(DashboardAction::SnoozeReminder);
+                        }
+                    });
+                });
+            ui.add_space(10.0);
+        }
 
         ui.columns(2, |cols| {
             card_frame(palette).show(&mut cols[0], |ui| {

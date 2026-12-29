@@ -224,5 +224,14 @@ pub fn draw_nav_icon(painter: &Painter, c: Pos2, tab: Tab, color: Color32) {
             painter.line_segment([c + Vec2::new(0.0, -2.0), c + Vec2::new(0.0, 1.8)], stroke);
             painter.circle_filled(c + Vec2::new(0.0, 3.6), 0.9, color);
         }
+        Tab::Settings => {
+            painter.circle_stroke(c, 5.0, stroke);
+            painter.circle_stroke(c, 2.0, stroke);
+            for angle_deg in [0.0_f32, 90.0, 180.0, 270.0] {
+                let rad = angle_deg.to_radians();
+                let dir = Vec2::new(rad.cos(), rad.sin());
+                painter.line_segment([c + dir * 5.0, c + dir * 7.2], stroke);
+            }
+        }
     }
 }

@@ -237,7 +237,7 @@ pub fn scan(
 ) -> ScanReport {
     let mut progress = ProgressReporter::new(on_progress);
     let mut report = match options.tab {
-        Tab::Dashboard => ScanReport::default(),
+        Tab::Dashboard | Tab::Settings => ScanReport::default(),
         Tab::Clean => scan_clean(&options.excluded_dirs, cancel, &mut progress),
         Tab::Duplicates => {
             return scan_duplicates(
