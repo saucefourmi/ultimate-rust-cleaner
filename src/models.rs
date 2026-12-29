@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Tab {
+    Dashboard,
     Clean,
     Duplicates,
     Big,
@@ -41,7 +42,13 @@ pub struct TabMeta {
     pub risk: RiskLevel,
 }
 
-pub const TABS: [TabMeta; 10] = [
+pub const TABS: [TabMeta; 11] = [
+    TabMeta {
+        tab: Tab::Dashboard,
+        label: "Tableau de bord",
+        description: "Vue d'ensemble de vos disques, de l'espace récupérable et de vos dernières actions.",
+        risk: RiskLevel::Safe,
+    },
     TabMeta {
         tab: Tab::Clean,
         label: "Nettoyage",
@@ -106,6 +113,59 @@ pub const TABS: [TabMeta; 10] = [
 
 pub fn tab_meta(tab: Tab) -> &'static TabMeta {
     TABS.iter().find(|m| m.tab == tab).unwrap_or(&TABS[0])
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SortField {
+    Size,
+    Name,
+    Info,
+    Modified,
+}
+
+impl SortField {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Size => "Taille",
+            Self::Name => "Nom",
+            Self::Info => "Information",
+            Self::Modified => "Date",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FilterMode {
+    All,
+    Checked,
+    Unchecked,
+}
+
+impl FilterMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "Tous",
+            Self::Checked => "Cochés",
+            Self::Unchecked => "Non cochés",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DiskInfo {
+    pub name: String,
+    pub mount: PathBuf,
+    pub total: u64,
+    pub available: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DashboardSummary {
+    pub disks: Vec<DiskInfo>,
+    pub reclaimable_bytes: u64,
+    pub reclaimable_count: usize,
+    pub skipped_count: usize,
+    pub cancelled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -180,6 +240,10 @@ impl ActionKind {
             Self::Shred => "Destruction définitive",
             Self::EmptyBin => "Vidage de la corbeille",
         }
+    }
+
+    pub fn is_irreversible(self) -> bool {
+        matches!(self, Self::Shred | Self::EmptyBin)
     }
 }
 
@@ -257,6 +321,7 @@ pub enum WorkerMsg {
     },
     ScanDone(ScanReport),
     ActionDone(ActionReport),
+    DashboardDone(DashboardSummary),
 }
 
 #[derive(Clone, Debug)]
@@ -314,4 +379,13 @@ pub fn file_modified_ts(meta: &std::fs::Metadata) -> Option<i64> {
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
+}
+
+pub fn format_unix_ts(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|dt| {
+            let local: chrono::DateTime<chrono::Local> = dt.into();
+            local.format("%d/%m/%Y").to_string()
+        })
+        .unwrap_or_else(|| "—".to_string())
 }

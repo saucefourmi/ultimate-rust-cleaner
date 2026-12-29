@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 use walkdir::WalkDir;
 
 use crate::models::{
-    Item, ScanOptions, ScanReport, SkippedEntry, Tab, file_modified_ts, format_io_error,
+    DashboardSummary, DiskInfo, Item, ScanOptions, ScanReport, SkippedEntry, Tab, file_modified_ts,
+    format_io_error,
 };
 use crate::organize::scan_organize;
 use crate::safety::{is_protected, is_symlink_or_reparse_point, is_system_protected};
@@ -235,6 +236,7 @@ pub fn scan(
 ) -> ScanReport {
     let mut progress = ProgressReporter::new(on_progress);
     let mut report = match options.tab {
+        Tab::Dashboard => ScanReport::default(),
         Tab::Clean => scan_clean(&options.excluded_dirs, cancel, &mut progress),
         Tab::Duplicates => {
             return scan_duplicates(
@@ -325,6 +327,55 @@ pub fn scan(
     };
     report.items.sort_by_key(|a| std::cmp::Reverse(a.size));
     report
+}
+
+pub fn list_disks() -> Vec<DiskInfo> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let mut out: Vec<DiskInfo> = disks
+        .iter()
+        .map(|d| {
+            let name = d.name().to_string_lossy().trim().to_string();
+            let mount = d.mount_point().to_path_buf();
+            let display_name = if name.is_empty() {
+                mount.display().to_string()
+            } else {
+                format!("{name} ({})", mount.display())
+            };
+            DiskInfo {
+                name: display_name,
+                mount,
+                total: d.total_space(),
+                available: d.available_space(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.mount.cmp(&b.mount));
+    out
+}
+
+pub fn scan_dashboard_summary(
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(usize, String, Option<f32>),
+) -> DashboardSummary {
+    let mut progress = ProgressReporter::new(on_progress);
+    progress.force(0, "Lecture de l'espace disque…", Some(0.1));
+    let disks = list_disks();
+    let clean_report = scan_clean(excluded_dirs, cancel, &mut progress);
+    let reclaimable_bytes: u64 = clean_report
+        .items
+        .iter()
+        .filter(|i| i.checked)
+        .map(|i| i.size)
+        .sum();
+    let reclaimable_count = clean_report.items.iter().filter(|i| i.checked).count();
+    DashboardSummary {
+        disks,
+        reclaimable_bytes,
+        reclaimable_count,
+        skipped_count: clean_report.skipped.len(),
+        cancelled: clean_report.cancelled,
+    }
 }
 
 fn scan_clean(

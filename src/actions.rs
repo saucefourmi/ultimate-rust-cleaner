@@ -134,6 +134,58 @@ where
     }
 }
 
+pub fn open_in_file_manager(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if path.is_dir() {
+            std::process::Command::new("explorer")
+                .arg(path)
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| format_io_error(&e))
+        } else if path.exists() {
+            std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", path.display()))
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| format_io_error(&e))
+        } else if let Some(parent) = path.parent().filter(|p| p.exists()) {
+            std::process::Command::new("explorer")
+                .arg(parent)
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| format_io_error(&e))
+        } else {
+            Err("Emplacement introuvable".into())
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if path.is_file() {
+            cmd.arg("-R");
+        }
+        cmd.arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format_io_error(&e))
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let target = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format_io_error(&e))
+    }
+}
+
 pub fn format_csv(items: &[Item]) -> String {
     let mut csv = String::from("\u{feff}Chemin;Taille en octets;Information\n");
     for item in items {
