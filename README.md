@@ -6,8 +6,8 @@ Application de bureau écrite en **Rust** (`eframe` / `egui`) pour analyser, net
 
 Rendez-vous sur la page des **[Releases GitHub](https://github.com/saucefourmi/ultimate-rust-cleaner/releases/latest)** et téléchargez le fichier de votre choix :
 
-- **`UltimateRustCleaner.exe`** : fichier prêt à l'emploi — téléchargez-le et double-cliquez dessus directement (aucune installation requise).
-- **`UltimateRustCleaner-Windows.zip`** : archive contenant `UltimateRustCleaner.exe`, `README.md` et `LICENSE` — décompressez le dossier puis lancez `UltimateRustCleaner.exe`.
+- **`UltimateRustCleaner-Setup.exe`** *(Recommandé)* : installeur Windows guidé en français (installation dans Windows, raccourcis Menu Démarrer et Bureau, désinstallation propre depuis les Paramètres Windows).
+- **`UltimateRustCleaner-Windows.zip`** *(Version portable)* : archive sans installation — décompressez le dossier puis lancez `UltimateRustCleaner.exe`.
 
 > **Note Windows SmartScreen** : comme l'application n'est pas signée numériquement, Windows peut afficher un avertissement *« Windows a protégé votre ordinateur »*. Cliquez sur **Informations complémentaires** puis **Exécuter quand même**.
 
