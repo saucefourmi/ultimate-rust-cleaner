@@ -1,6 +1,7 @@
 mod dashboard;
 mod disk_chart;
 mod results;
+mod similar_view;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
@@ -23,6 +24,7 @@ use crate::organize::undo_organize_batch;
 use crate::scanners::{scan, scan_dashboard_summary};
 use crate::ui::dashboard::DashboardAction;
 use crate::ui::results::{ResultsViewState, show_results, show_skipped_panel};
+use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
 use crate::ui::theme::{Palette, apply_theme, draw_nav_icon, pill, risk_badge};
 
 pub struct CleanerApp {
@@ -32,6 +34,7 @@ pub struct CleanerApp {
     items: Vec<Item>,
     skipped: Vec<SkippedEntry>,
     results_view: ResultsViewState,
+    similar_view: SimilarViewState,
     dashboard_summary: Option<DashboardSummary>,
     receiver: Option<Receiver<WorkerMsg>>,
     cancel_flag: Option<Arc<AtomicBool>>,
@@ -62,6 +65,7 @@ impl CleanerApp {
             items: Vec::new(),
             skipped: Vec::new(),
             results_view: ResultsViewState::default(),
+            similar_view: SimilarViewState::default(),
             dashboard_summary: None,
             receiver: None,
             cancel_flag: None,
@@ -139,6 +143,7 @@ impl CleanerApp {
         }
         self.items.clear();
         self.skipped.clear();
+        self.similar_view.clear_cache();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_worker = Arc::clone(&cancel);
         let options = ScanOptions {
@@ -147,6 +152,7 @@ impl CleanerApp {
             min_mb: self.config.min_mb,
             days: self.config.days,
             by_month: self.config.by_month,
+            similar_threshold: self.config.similar_threshold,
             excluded_dirs: self.config.excluded_dirs.clone(),
         };
         self.spawn("Analyse en cours…", Some(cancel), move |sender| {
@@ -278,6 +284,7 @@ impl CleanerApp {
             self.tab = next;
             self.items.clear();
             self.skipped.clear();
+            self.similar_view.clear_cache();
             self.results_view.search.clear();
             self.results_view.filter = crate::models::FilterMode::All;
             self.status = "Prêt.".into();
@@ -396,6 +403,19 @@ impl CleanerApp {
         }
         ui.horizontal_wrapped(|ui| {
             match tab {
+                Tab::SimilarPhotos => {
+                    ui.label("Sensibilité :");
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.config.similar_threshold, 0..=20)
+                                .text("diff. max"),
+                        )
+                        .on_hover_text("0 = quasi identiques, 10 = tolère plus de différences")
+                        .changed()
+                    {
+                        self.persist_config();
+                    }
+                }
                 Tab::Big => {
                     ui.label("Taille minimale (Mo) :");
                     if ui
@@ -475,7 +495,9 @@ impl CleanerApp {
                     if ui.button("Tout décocher").clicked() {
                         self.items.iter_mut().for_each(|i| i.checked = false);
                     }
-                    if tab != Tab::Duplicates && ui.button("Tout cocher").clicked() {
+                    if !matches!(tab, Tab::Duplicates | Tab::SimilarPhotos)
+                        && ui.button("Tout cocher").clicked()
+                    {
                         self.items.iter_mut().for_each(|i| i.checked = true);
                     }
                     let (label, action) = match tab {
@@ -732,20 +754,34 @@ impl eframe::App for CleanerApp {
                     }
                     ui.add_space(4.0);
                     let mut feedback = None;
-                    let open_folder = show_results(
-                        ui,
-                        &palette,
-                        self.tab,
-                        &mut self.items,
-                        &mut self.results_view,
-                        &mut feedback,
-                    );
-                    if let Some(msg) = feedback {
-                        self.status = msg;
-                    }
-                    if let Some(folder) = open_folder {
-                        self.folder = folder;
-                        self.start_scan();
+                    if self.tab == Tab::SimilarPhotos {
+                        show_similar_photos(
+                            ui,
+                            ctx,
+                            &palette,
+                            &mut self.items,
+                            &mut self.similar_view,
+                            &mut feedback,
+                        );
+                        if let Some(msg) = feedback {
+                            self.status = msg;
+                        }
+                    } else {
+                        let open_folder = show_results(
+                            ui,
+                            &palette,
+                            self.tab,
+                            &mut self.items,
+                            &mut self.results_view,
+                            &mut feedback,
+                        );
+                        if let Some(msg) = feedback {
+                            self.status = msg;
+                        }
+                        if let Some(folder) = open_folder {
+                            self.folder = folder;
+                            self.start_scan();
+                        }
                     }
                 });
             });

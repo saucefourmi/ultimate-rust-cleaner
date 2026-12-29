@@ -7,6 +7,7 @@ mod models;
 mod organize;
 mod safety;
 mod scanners;
+mod similar_photos;
 mod ui;
 
 use eframe::egui;

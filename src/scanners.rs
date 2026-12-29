@@ -13,6 +13,7 @@ use crate::models::{
 };
 use crate::organize::scan_organize;
 use crate::safety::{is_protected, is_symlink_or_reparse_point, is_system_protected};
+use crate::similar_photos::scan_similar_photos;
 
 const PARTIAL_CHUNK: usize = 64 * 1024;
 const PARTIAL_HASH_THRESHOLD: u64 = (PARTIAL_CHUNK * 2) as u64;
@@ -244,6 +245,15 @@ pub fn scan(
                 &options.excluded_dirs,
                 cancel,
                 &mut progress,
+            );
+        }
+        Tab::SimilarPhotos => {
+            return scan_similar_photos(
+                &options.folder,
+                options.similar_threshold,
+                &options.excluded_dirs,
+                cancel,
+                &mut |scanned, stage, frac| progress.emit(scanned, stage, frac),
             );
         }
         Tab::Big => {
@@ -990,6 +1000,7 @@ mod tests {
             min_mb: 1,
             days: 1,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         let report = run_scan(&opts);
@@ -1026,6 +1037,7 @@ mod tests {
             min_mb: 1,
             days: 1,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         let report = run_scan(&opts);
@@ -1049,6 +1061,7 @@ mod tests {
             min_mb: 1,
             days: 0,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         let report = scan(&opts, &cancel, &mut |_, _, _| {});
@@ -1091,6 +1104,7 @@ mod tests {
             min_mb: 1,
             days: 365,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         let big_report = run_scan(&big_opts);
@@ -1103,6 +1117,7 @@ mod tests {
             min_mb: 1,
             days: 1,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         assert!(run_scan(&old_opts).items.is_empty());
@@ -1132,6 +1147,7 @@ mod tests {
             min_mb: 1,
             days: 1,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         let report = run_scan(&opts);
@@ -1177,6 +1193,7 @@ mod tests {
             min_mb: 1,
             days: 1,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         let report = run_scan(&opts);
@@ -1211,6 +1228,7 @@ mod tests {
             min_mb: 1,
             days: 1,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
         };
         let report = run_scan(&opts);

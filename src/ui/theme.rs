@@ -140,6 +140,19 @@ pub fn draw_nav_icon(painter: &Painter, c: Pos2, tab: Tab, color: Color32) {
                 stroke,
             );
         }
+        Tab::SimilarPhotos => {
+            let frame = egui::Rect::from_center_size(c, Vec2::new(12.0, 10.0));
+            painter.rect_stroke(frame, Rounding::same(1.5), stroke);
+            painter.circle_filled(c + Vec2::new(-3.0, -2.0), 1.3, color);
+            let pts = vec![
+                c + Vec2::new(-5.0, 4.0),
+                c + Vec2::new(-1.0, 0.0),
+                c + Vec2::new(1.5, 2.5),
+                c + Vec2::new(3.5, -1.0),
+                c + Vec2::new(5.5, 4.0),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
         Tab::Big => {
             let big = egui::Rect::from_center_size(c, Vec2::splat(11.0));
             painter.rect_stroke(big, Rounding::same(2.0), stroke);

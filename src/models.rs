@@ -8,6 +8,7 @@ pub enum Tab {
     Dashboard,
     Clean,
     Duplicates,
+    SimilarPhotos,
     Big,
     Old,
     Empty,
@@ -42,7 +43,7 @@ pub struct TabMeta {
     pub risk: RiskLevel,
 }
 
-pub const TABS: [TabMeta; 11] = [
+pub const TABS: [TabMeta; 12] = [
     TabMeta {
         tab: Tab::Dashboard,
         label: "Tableau de bord",
@@ -59,6 +60,12 @@ pub const TABS: [TabMeta; 11] = [
         tab: Tab::Duplicates,
         label: "Doublons",
         description: "Trouve les fichiers strictement identiques et conserve toujours au moins un exemplaire par groupe.",
+        risk: RiskLevel::Review,
+    },
+    TabMeta {
+        tab: Tab::SimilarPhotos,
+        label: "Photos similaires",
+        description: "Repère en local les photos visuellement proches et permet de les comparer côte à côte.",
         risk: RiskLevel::Review,
     },
     TabMeta {
@@ -176,6 +183,8 @@ pub struct Item {
     pub checked: bool,
     pub group_id: Option<usize>,
     pub modified_ts: Option<i64>,
+    pub dimensions: Option<(u32, u32)>,
+    pub similarity_distance: Option<u32>,
 }
 
 impl Item {
@@ -187,6 +196,8 @@ impl Item {
             checked,
             group_id: None,
             modified_ts: None,
+            dimensions: None,
+            similarity_distance: None,
         }
     }
 
@@ -197,6 +208,16 @@ impl Item {
 
     pub fn with_modified(mut self, modified_ts: Option<i64>) -> Self {
         self.modified_ts = modified_ts;
+        self
+    }
+
+    pub fn with_dimensions(mut self, width: u32, height: u32) -> Self {
+        self.dimensions = Some((width, height));
+        self
+    }
+
+    pub fn with_similarity(mut self, distance: u32) -> Self {
+        self.similarity_distance = Some(distance);
         self
     }
 }
@@ -281,6 +302,7 @@ pub struct AppConfig {
     pub min_mb: u64,
     pub days: u64,
     pub by_month: bool,
+    pub similar_threshold: u32,
     pub excluded_dirs: Vec<PathBuf>,
     pub undo_history: Vec<UndoBatch>,
     pub action_history: Vec<HistoryEntry>,
@@ -294,6 +316,7 @@ impl Default for AppConfig {
             min_mb: 100,
             days: 365,
             by_month: false,
+            similar_threshold: 8,
             excluded_dirs: Vec::new(),
             undo_history: Vec::new(),
             action_history: Vec::new(),
@@ -331,6 +354,7 @@ pub struct ScanOptions {
     pub min_mb: u64,
     pub days: u64,
     pub by_month: bool,
+    pub similar_threshold: u32,
     pub excluded_dirs: Vec<PathBuf>,
 }
 
