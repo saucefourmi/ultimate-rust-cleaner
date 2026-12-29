@@ -1,78 +1,102 @@
 # UltimateRustCleaner
 
-Application de bureau écrite en **Rust** (interface graphique avec `eframe` / `egui`) pour analyser, nettoyer et organiser ses fichiers en toute sécurité, avec interface en français.
+Application de bureau écrite en **Rust** (`eframe` / `egui`) pour analyser, nettoyer et ranger vos fichiers sous Windows en toute sécurité. **100 % locale** : aucun envoi de données sur Internet, aucune modification du registre Windows et aucun « booster de RAM ».
 
-## Fonctionnalités
+## Nouveautés et fonctionnalités
 
-- **Nettoyage** : détecte les fichiers temporaires de plus de 24 h et les caches courants (navigateurs, outils de développement, etc.), avec possibilité de vider la corbeille.
-- **Doublons** : recherche les fichiers strictement identiques par empreinte cryptographique (`blake3`). Un exemplaire par groupe reste décoché par défaut pour éviter de tout supprimer par erreur.
-- **Gros fichiers** : liste les fichiers dépassant une taille minimale (en Mo).
-- **Fichiers oubliés** : recherche les fichiers non modifiés depuis un nombre de jours choisi.
-- **Éléments vides** : détecte les fichiers vides, dossiers vides et liens symboliques cassés.
-- **Développement** : repère les dossiers régénérables (`node_modules`, `target`, `venv`, `.venv`, `__pycache__`) uniquement lorsqu'ils appartiennent à un projet reconnu.
-- **Analyse du disque** : calcule et trie la taille de chaque dossier et fichier d'un répertoire, avec navigation rapide.
-- **Rangement** : trie les fichiers d'un dossier par catégorie (Images, Vidéos, Musique, Documents, Tableurs, Présentations, Archives, Installateurs, Code, Autres), avec option de tri par mois et **annulation du dernier rangement**.
-- **Démarrage** : affiche les programmes lancés au démarrage en **consultation uniquement** (aucune modification du registre).
-- **Destructeur** : suppression définitive avec écrasement préalable (réservé aux fichiers sélectionnés manuellement).
-- **Export CSV** : exporte la liste des résultats au format CSV (compatible Excel, encodage UTF-8 avec BOM et séparateur `;`).
+- **Tableau de bord** : affiche l'espace disque disponible de chaque lecteur, l'espace récupérable estimé, la dernière action enregistrée et un bouton **Analyser maintenant**.
+- **Interface moderne (Clair / Sombre)** : menu latéral avec icônes vectorielles nettes, badge de niveau de risque sur chaque onglet (**Sûr**, **À vérifier**, **Prudence**), recherche instantanée, filtres (*Tous / Cochés / Non cochés*), tri (*Taille, Nom, Information, Date*), total de sélection affiché en permanence et bouton **Emplacement** (ouvre l'Explorateur Windows directement sur le fichier).
+- **Analyses rapides en arrière-plan** : la fenêtre reste fluide pendant l'analyse, avec barre de progression, compteur d'éléments parcourus et bouton **Annuler**.
+- **Nettoyage** *(Sûr)* : détecte les fichiers temporaires de plus de 24 h (en vérifiant l'activité récente des sous-dossiers) et les caches courants des navigateurs et outils de développement. Option pour vider la corbeille avec double confirmation.
+- **Doublons** *(À vérifier)* : recherche ultra-rapide en **3 étapes** :
+  1. comparaison de la taille,
+  2. hash partiel (`blake3` sur le début et la fin du fichier),
+  3. hash complet uniquement sur les fichiers candidats.
+  Au moins un exemplaire par groupe reste **obligatoirement** conservé (verrouillé dans l'interface et dans le moteur).
+- **Photos similaires** *(À vérifier)* : détection **100 % locale** d'images visuellement proches (empreinte perceptuelle *dHash*) avec curseur de sensibilité et **aperçu côte à côte** (miniature, résolution, taille, date). La meilleure qualité est conservée par défaut.
+- **Gros fichiers & Fichiers oubliés** *(À vérifier)* : repère les fichiers dépassant une taille minimale (Mo) ou non modifiés depuis un certain nombre de jours.
+- **Éléments vides** *(À vérifier)* : fichiers vides, dossiers vides et liens symboliques cassés.
+- **Développement** *(À vérifier)* : détecte les dossiers régénérables (`node_modules`, `target`, `venv`, `.venv`, `__pycache__`) uniquement lorsqu'ils appartiennent à un projet reconnu.
+- **Analyse du disque** *(Sûr)* : **graphique interactif** (fil d'Ariane cliquable, barre empilée colorée avec infobulles et barres proportionnelles cliquables pour explorer les sous-dossiers).
+- **Rangement** *(Sûr)* :
+  - règles personnalisées (extensions, mot-clé dans le nom, dossier cible, option par mois) testées avant les catégories par défaut,
+  - **mode Simulation** affichant chaque déplacement prévu (`fichier → destination`) avant de toucher au disque,
+  - **annulation persistante** (survit même au redémarrage) qui remet les fichiers en place sans écraser les conflits et supprime uniquement les dossiers vides créés.
+- **Démarrage** *(Sûr)* : affiche les programmes lancés au démarrage en **lecture seule** (aucune modification du registre Windows).
+- **Destructeur** *(Prudence)* : suppression définitive avec écrasement préalable, protégée par une **double confirmation** obligatoire (non garantie sur un SSD).
+- **Paramètres & Historique** *(Sûr)* :
+  - liste de **dossiers à ne jamais toucher**,
+  - **rappel de nettoyage programmé** (tous les 7, 14 ou 30 jours, affiché sur le tableau de bord — **sans aucune suppression automatique**),
+  - **historique complet des actions** et sauvegarde automatique des préférences en JSON local.
+- **Export CSV** : exporte la liste des résultats au format CSV compatible Excel (UTF-8 avec BOM, séparateur `;`).
 
-## Mesures de sécurité
+## Règles de sécurité intégrées
 
 - **Aperçu et confirmation obligatoires** avant toute suppression ou déplacement.
-- **Envoi à la corbeille par défaut** (`trash`) pour toutes les opérations de nettoyage standard.
-- **Protection des dossiers système** : les chemins relatifs, la racine du disque, le dossier utilisateur parent et les dossiers système critiques (`Windows`, `Program Files`, `/etc`, `/usr`, etc.) sont refusés.
-- **Liens symboliques non suivis** lors des parcours de dossiers.
-- **Aucune modification du registre Windows** (l'onglet Démarrage effectue uniquement une lecture).
+- **Corbeille par défaut** (`trash`) pour toutes les suppressions standard.
+- **Double garde-fou** pour les actions irréversibles (*Destructeur* et *Vider la corbeille*).
+- **Protection des dossiers système et personnels** : chemins relatifs, chemins avec `..`, préfixes Windows `\\?\`, casse Windows (`C:\Users\...`), dossiers système (`Windows`, `Program Files`, `Users`, etc.) et vos propres exclusions sont refusés.
+- **Liens symboliques et jonctions NTFS non suivis**.
+- **Fichiers verrouillés / accès refusé** : ignorés sans interrompre le travail, puis affichés clairement dans le **bilan** en bas de la fenêtre.
+- **Aucune télémétrie ni accès réseau**.
 
-## Installation
+## Organisation du code
+
+```text
+src/
+├── main.rs            # Point d'entrée de l'application
+├── models.rs          # Types partagés, catégories, risques et utilitaires
+├── config.rs          # Sauvegarde JSON des préférences, historique et rappels
+├── safety.rs          # Normalisation Windows, exclusions et verrou doublons
+├── scanners.rs        # Analyses annulables avec progression et doublons en 3 étapes
+├── similar_photos.rs  # Empreinte visuelle dHash locale et chargement de miniatures
+├── organize.rs        # Règles personnalisées, simulation, rangement et annulation
+├── actions.rs         # Corbeille, destructeur, ouverture Explorateur et export CSV
+└── ui/                # Interface graphique (thème, tableau de bord, graphique, vues)
+```
+
+## Compilation et lancement
 
 ### Prérequis
 
 - [Rust et Cargo](https://www.rust-lang.org/tools/install) (toolchain stable, édition 2024)
 - Sous Windows : [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (charge de travail « Développement Desktop en C++ »)
 
-### Compilation et lancement
-
-```bash
-git clone https://github.com/saucefourmi/ultimate-rust-cleaner.git
-cd ultimate-rust-cleaner
-cargo run --release
-```
-
-Pour générer uniquement l'exécutable optimisé :
+### Générer l'exécutable Windows
 
 ```bash
 cargo build --release
 ```
 
-L'exécutable est créé dans `target/release/ultimate_rust_cleaner.exe` (sous Windows) ou `target/release/ultimate_rust_cleaner` (sous Linux/macOS).
+L'exécutable prêt à l'emploi est généré ici :
 
-## Utilisation
+```text
+target/release/ultimate_rust_cleaner.exe
+```
 
-1. Lancez l'application (`cargo run --release` ou via l'exécutable généré).
-2. Choisissez un onglet dans le menu de gauche.
-3. Si l'onglet le demande, cliquez sur **Choisir un dossier** (par défaut : votre dossier *Téléchargements*).
-4. Cliquez sur **Analyser** pour afficher l'aperçu des éléments détectés.
-5. Vérifiez attentivement les cases cochées, puis cliquez sur le bouton d'action (**Mettre à la corbeille**, **Ranger la sélection**, etc.) et validez dans la fenêtre de confirmation.
-6. Utilisez **Exporter en CSV** si vous souhaitez conserver un rapport des résultats.
+Vous pouvez aussi le lancer directement avec :
 
-## Tests
+```bash
+cargo run --release
+```
 
-Les tests automatisés s'exécutent uniquement dans des dossiers temporaires dédiés et supprimés automatiquement en fin de test :
+## Tests et vérifications
+
+Tous les tests automatisés s'exécutent exclusivement dans des dossiers temporaires isolés créés pour l'occasion puis supprimés automatiquement :
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
 ## Avertissements
 
-- **Fermez vos navigateurs** (Chrome, Edge, Brave, Firefox) avant de nettoyer leurs caches.
-- **Vérifiez toujours l'aperçu** avant de confirmer une action, même si les éléments sont envoyés à la corbeille par défaut.
-- **Destructeur et Vider la corbeille** : ces deux actions sont **irréversibles**. De plus, l'écrasement de fichiers n'offre aucune garantie d'effacement sécurisé sur un SSD (en raison du *wear leveling*).
-- Ce logiciel est fourni tel quel, sans garantie (voir le fichier [LICENSE](LICENSE)).
+- **Fermez vos navigateurs** (Chrome, Edge, Brave, Firefox) avant de nettoyer leurs caches afin d'éviter les fichiers verrouillés.
+- **Vérifiez toujours l'aperçu** avant de confirmer une action, même avec la corbeille par défaut.
+- **Destructeur et Vider la corbeille** sont des actions **irréversibles**. De plus, l'écrasement d'un fichier n'est pas garanti sur un SSD (en raison du *wear leveling*).
+- Ce logiciel est fourni tel quel, sans garantie (voir [LICENSE](LICENSE)).
 
 ## Licence
 
-Ce projet est distribué sous licence MIT. Consultez le fichier [LICENSE](LICENSE) pour plus de détails.
+Distribué sous licence MIT. Consultez [LICENSE](LICENSE) pour plus de détails.
