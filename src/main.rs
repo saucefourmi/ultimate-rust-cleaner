@@ -11,6 +11,8 @@ mod scanners;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -32,6 +34,10 @@ struct App {
     items: Vec<Item>,
     skipped: Vec<SkippedEntry>,
     receiver: Option<Receiver<WorkerMsg>>,
+    cancel_flag: Option<Arc<AtomicBool>>,
+    progress_stage: String,
+    progress_scanned: usize,
+    progress_fraction: Option<f32>,
     status: String,
     confirm: Option<ActionKind>,
 }
@@ -54,6 +60,10 @@ impl App {
             items: Vec::new(),
             skipped: Vec::new(),
             receiver: None,
+            cancel_flag: None,
+            progress_stage: String::new(),
+            progress_scanned: 0,
+            progress_fraction: None,
             status,
             confirm: None,
         }
@@ -76,18 +86,29 @@ impl App {
         totals
     }
 
-    fn spawn(&mut self, status: &str, job: impl FnOnce() -> WorkerMsg + Send + 'static) {
+    fn spawn(
+        &mut self,
+        status: &str,
+        cancel: Option<Arc<AtomicBool>>,
+        job: impl FnOnce(std::sync::mpsc::Sender<WorkerMsg>) + Send + 'static,
+    ) {
         let (sender, receiver) = channel();
         self.receiver = Some(receiver);
+        self.cancel_flag = cancel;
+        self.progress_stage = status.into();
+        self.progress_scanned = 0;
+        self.progress_fraction = None;
         self.status = status.into();
         std::thread::spawn(move || {
-            let _ = sender.send(job());
+            job(sender);
         });
     }
 
     fn start_scan(&mut self) {
         self.items.clear();
         self.skipped.clear();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_worker = Arc::clone(&cancel);
         let options = ScanOptions {
             tab: self.tab,
             folder: self.folder.clone(),
@@ -96,8 +117,15 @@ impl App {
             by_month: self.config.by_month,
             excluded_dirs: self.config.excluded_dirs.clone(),
         };
-        self.spawn("Analyse en cours...", move || {
-            WorkerMsg::ScanDone(scan(&options))
+        self.spawn("Analyse en cours...", Some(cancel), move |sender| {
+            let report = scan(&options, &cancel_worker, &mut |scanned, stage, fraction| {
+                let _ = sender.send(WorkerMsg::Progress {
+                    scanned,
+                    stage,
+                    fraction,
+                });
+            });
+            let _ = sender.send(WorkerMsg::ScanDone(report));
         });
     }
 
@@ -105,54 +133,84 @@ impl App {
         let Some(receiver) = &self.receiver else {
             return;
         };
-        match receiver.try_recv() {
-            Ok(WorkerMsg::ScanDone(report)) => {
-                let total: u64 = report.items.iter().map(|i| i.size).sum();
-                let mut status =
-                    format!("{} élément(s), {}.", report.items.len(), human_size(total));
-                if !report.skipped.is_empty() {
-                    status += &format!(
-                        " {} ignoré(s) (accès refusé ou verrouillé).",
-                        report.skipped.len()
+        let mut finished = false;
+        loop {
+            match receiver.try_recv() {
+                Ok(WorkerMsg::Progress {
+                    scanned,
+                    stage,
+                    fraction,
+                }) => {
+                    self.progress_scanned = scanned;
+                    self.progress_stage = stage;
+                    self.progress_fraction = fraction;
+                }
+                Ok(WorkerMsg::ScanDone(report)) => {
+                    if report.cancelled {
+                        self.status = format!(
+                            "Analyse annulée ({} élément(s) parcouru(s)).",
+                            report.scanned_count
+                        );
+                        self.items.clear();
+                        self.skipped = report.skipped;
+                    } else {
+                        let total: u64 = report.items.iter().map(|i| i.size).sum();
+                        let mut status =
+                            format!("{} élément(s), {}.", report.items.len(), human_size(total));
+                        if !report.skipped.is_empty() {
+                            status += &format!(
+                                " {} ignoré(s) (accès refusé ou verrouillé).",
+                                report.skipped.len()
+                            );
+                        }
+                        self.items = report.items;
+                        self.skipped = report.skipped;
+                        self.status = status;
+                    }
+                    finished = true;
+                    break;
+                }
+                Ok(WorkerMsg::ActionDone(report)) => {
+                    let removed: HashSet<PathBuf> = report.removed.into_iter().collect();
+                    self.items.retain(|i| !removed.contains(&i.path));
+                    if let Some(batch) = report.undo_batch {
+                        push_undo_batch(&mut self.config, batch);
+                    }
+                    if let Some(history) = report.replaced_undo_history {
+                        self.config.undo_history = history;
+                    }
+                    record_history_entry(
+                        &mut self.config,
+                        HistoryEntry {
+                            timestamp: now_timestamp_string(),
+                            action: report.action_label,
+                            processed_count: report.processed_count,
+                            freed_bytes: report.freed_bytes,
+                            error_count: report.skipped.len(),
+                            details: report.status.clone(),
+                        },
                     );
+                    self.skipped = report.skipped;
+                    self.status = report.status;
+                    self.persist_config();
+                    finished = true;
+                    break;
                 }
-                self.items = report.items;
-                self.skipped = report.skipped;
-                self.status = status;
-                self.receiver = None;
-            }
-            Ok(WorkerMsg::ActionDone(report)) => {
-                let removed: HashSet<PathBuf> = report.removed.into_iter().collect();
-                self.items.retain(|i| !removed.contains(&i.path));
-                if let Some(batch) = report.undo_batch {
-                    push_undo_batch(&mut self.config, batch);
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(80));
+                    break;
                 }
-                if let Some(history) = report.replaced_undo_history {
-                    self.config.undo_history = history;
+                Err(_) => {
+                    self.status = "Opération interrompue par une erreur.".into();
+                    finished = true;
+                    break;
                 }
-                record_history_entry(
-                    &mut self.config,
-                    HistoryEntry {
-                        timestamp: now_timestamp_string(),
-                        action: report.action_label,
-                        processed_count: report.processed_count,
-                        freed_bytes: report.freed_bytes,
-                        error_count: report.skipped.len(),
-                        details: report.status.clone(),
-                    },
-                );
-                self.skipped = report.skipped;
-                self.status = report.status;
-                self.receiver = None;
-                self.persist_config();
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(100));
-            }
-            Err(_) => {
-                self.status = "Opération interrompue par une erreur.".into();
-                self.receiver = None;
-            }
+        }
+        if finished {
+            self.receiver = None;
+            self.cancel_flag = None;
+            self.progress_fraction = None;
         }
     }
 
@@ -241,8 +299,8 @@ impl App {
             {
                 self.items.clear();
                 self.persist_config();
-                self.spawn("Annulation en cours...", move || {
-                    WorkerMsg::ActionDone(undo_organize_batch(batch))
+                self.spawn("Annulation en cours...", None, move |sender| {
+                    let _ = sender.send(WorkerMsg::ActionDone(undo_organize_batch(batch)));
                 });
             }
             if tab == Tab::Clean && ui.button("Vider la corbeille").clicked() {
@@ -358,10 +416,10 @@ impl App {
                             self.items.iter().filter(|i| i.checked).cloned().collect();
                         let totals = self.group_totals();
                         let excluded = self.config.excluded_dirs.clone();
-                        self.spawn("Opération en cours...", move || {
-                            WorkerMsg::ActionDone(perform_action(
+                        self.spawn("Opération en cours...", None, move |sender| {
+                            let _ = sender.send(WorkerMsg::ActionDone(perform_action(
                                 action, selected, &totals, &excluded,
-                            ))
+                            )));
                         });
                     }
                 });
@@ -399,8 +457,22 @@ impl eframe::App for App {
             ui.horizontal_wrapped(|ui| {
                 if self.receiver.is_some() {
                     ui.spinner();
+                    ui.label(format!(
+                        "{} ({} parcouru(s))",
+                        self.progress_stage, self.progress_scanned
+                    ));
+                    if let Some(frac) = self.progress_fraction {
+                        ui.add(egui::ProgressBar::new(frac).desired_width(140.0));
+                    }
+                    if let Some(flag) = &self.cancel_flag
+                        && ui.button("Annuler").clicked()
+                    {
+                        flag.store(true, Ordering::Relaxed);
+                        self.progress_stage = "Annulation demandée…".into();
+                    }
+                } else {
+                    ui.label(&self.status);
                 }
-                ui.label(&self.status);
             });
             if !self.skipped.is_empty() {
                 egui::CollapsingHeader::new(format!(

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::{
     ActionKind, ActionReport, Item, ScanReport, SkippedEntry, UndoBatch, file_modified_ts,
@@ -52,7 +53,12 @@ pub fn unique_path(path: PathBuf) -> PathBuf {
     }
 }
 
-pub fn scan_organize(folder: &Path, by_month: bool, excluded_dirs: &[PathBuf]) -> ScanReport {
+pub fn scan_organize(
+    folder: &Path,
+    by_month: bool,
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+) -> ScanReport {
     let mut report = ScanReport::default();
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -65,6 +71,11 @@ pub fn scan_organize(folder: &Path, by_month: bool, excluded_dirs: &[PathBuf]) -
     };
 
     for entry_res in entries {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+        report.scanned_count += 1;
         let entry = match entry_res {
             Ok(e) => e,
             Err(e) => {

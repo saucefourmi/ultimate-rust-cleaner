@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use walkdir::WalkDir;
 
@@ -12,8 +13,40 @@ use crate::models::{
 use crate::organize::scan_organize;
 use crate::safety::{is_protected, is_symlink_or_reparse_point, is_system_protected};
 
-pub fn dir_size(path: &Path, excluded_dirs: &[PathBuf]) -> u64 {
-    WalkDir::new(path)
+const PARTIAL_CHUNK: usize = 64 * 1024;
+const PARTIAL_HASH_THRESHOLD: u64 = (PARTIAL_CHUNK * 2) as u64;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(80);
+const TEMP_MIN_AGE: Duration = Duration::from_secs(86400);
+
+struct ProgressReporter<'a> {
+    last_emit: Instant,
+    callback: &'a mut dyn FnMut(usize, String, Option<f32>),
+}
+
+impl<'a> ProgressReporter<'a> {
+    fn new(callback: &'a mut dyn FnMut(usize, String, Option<f32>)) -> Self {
+        Self {
+            last_emit: Instant::now() - PROGRESS_INTERVAL,
+            callback,
+        }
+    }
+
+    fn emit(&mut self, scanned: usize, stage: impl Into<String>, fraction: Option<f32>) {
+        if self.last_emit.elapsed() >= PROGRESS_INTERVAL {
+            self.last_emit = Instant::now();
+            (self.callback)(scanned, stage.into(), fraction);
+        }
+    }
+
+    fn force(&mut self, scanned: usize, stage: impl Into<String>, fraction: Option<f32>) {
+        self.last_emit = Instant::now();
+        (self.callback)(scanned, stage.into(), fraction);
+    }
+}
+
+pub fn dir_size(path: &Path, excluded_dirs: &[PathBuf], cancel: &AtomicBool) -> u64 {
+    let mut total = 0u64;
+    for entry_res in WalkDir::new(path)
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| {
@@ -21,11 +54,18 @@ pub fn dir_size(path: &Path, excluded_dirs: &[PathBuf]) -> u64 {
                 || (!is_symlink_or_reparse_point(e.path())
                     && !is_protected(e.path(), excluded_dirs))
         })
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| e.metadata().ok())
-        .map(|m| m.len())
-        .sum()
+    {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(entry) = entry_res else { continue };
+        if entry.file_type().is_file()
+            && let Ok(meta) = entry.metadata()
+        {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
 }
 
 pub fn age(meta: &fs::Metadata) -> Duration {
@@ -33,6 +73,33 @@ pub fn age(meta: &fs::Metadata) -> Duration {
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .unwrap_or_default()
+}
+
+pub fn dir_has_recent_entry(
+    path: &Path,
+    min_age: Duration,
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+) -> bool {
+    for entry_res in WalkDir::new(path)
+        .follow_links(false)
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(|e| {
+            !is_symlink_or_reparse_point(e.path()) && !is_protected(e.path(), excluded_dirs)
+        })
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return true;
+        }
+        let Ok(entry) = entry_res else { continue };
+        if let Ok(meta) = entry.metadata()
+            && age(&meta) < min_age
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn allowed_entry(entry: &walkdir::DirEntry, excluded_dirs: &[PathBuf]) -> bool {
@@ -58,14 +125,22 @@ fn allowed_entry(entry: &walkdir::DirEntry, excluded_dirs: &[PathBuf]) -> bool {
 fn files_in(
     folder: &Path,
     excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
     skipped: &mut Vec<SkippedEntry>,
-) -> Vec<(PathBuf, fs::Metadata)> {
+    progress: &mut ProgressReporter<'_>,
+    stage: &str,
+) -> (Vec<(PathBuf, fs::Metadata)>, usize, bool) {
     let mut files = Vec::new();
+    let mut scanned = 0usize;
     for entry_res in WalkDir::new(folder)
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| allowed_entry(e, excluded_dirs))
     {
+        if cancel.load(Ordering::Relaxed) {
+            return (files, scanned, true);
+        }
+        scanned += 1;
         let entry = match entry_res {
             Ok(e) => e,
             Err(e) => {
@@ -82,10 +157,14 @@ fn files_in(
             }
         };
         if !entry.file_type().is_file() {
+            progress.emit(scanned, stage, None);
             continue;
         }
         match entry.metadata() {
-            Ok(meta) => files.push((entry.into_path(), meta)),
+            Ok(meta) => {
+                progress.emit(scanned, stage, None);
+                files.push((entry.into_path(), meta));
+            }
             Err(e) => {
                 let reason = e
                     .io_error()
@@ -95,42 +174,113 @@ fn files_in(
             }
         }
     }
-    files
+    (files, scanned, false)
 }
 
-fn hash_file(path: &Path) -> std::io::Result<blake3::Hash> {
+fn hash_partial(path: &Path, size: u64) -> std::io::Result<blake3::Hash> {
+    if size <= PARTIAL_HASH_THRESHOLD {
+        let cancel = AtomicBool::new(false);
+        return hash_full(path, &cancel).and_then(|opt| {
+            opt.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Interrupted, "Annulé"))
+        });
+    }
+    let mut file = fs::File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; PARTIAL_CHUNK];
+
+    let mut read_head = 0usize;
+    while read_head < PARTIAL_CHUNK {
+        let n = file.read(&mut buf[read_head..])?;
+        if n == 0 {
+            break;
+        }
+        read_head += n;
+    }
+    hasher.update(&buf[..read_head]);
+
+    file.seek(SeekFrom::End(-(PARTIAL_CHUNK as i64)))?;
+    let mut read_tail = 0usize;
+    while read_tail < PARTIAL_CHUNK {
+        let n = file.read(&mut buf[read_tail..])?;
+        if n == 0 {
+            break;
+        }
+        read_tail += n;
+    }
+    hasher.update(&buf[..read_tail]);
+
+    Ok(hasher.finalize())
+}
+
+fn hash_full(path: &Path, cancel: &AtomicBool) -> std::io::Result<Option<blake3::Hash>> {
     let mut file = fs::File::open(path)?;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![0u8; 128 * 1024];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         let n = file.read(&mut buffer)?;
         if n == 0 {
-            return Ok(hasher.finalize());
+            return Ok(Some(hasher.finalize()));
         }
         hasher.update(&buffer[..n]);
     }
 }
 
-pub fn scan(options: &ScanOptions) -> ScanReport {
+pub fn scan(
+    options: &ScanOptions,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(usize, String, Option<f32>),
+) -> ScanReport {
+    let mut progress = ProgressReporter::new(on_progress);
     let mut report = match options.tab {
-        Tab::Clean => scan_clean(&options.excluded_dirs),
-        Tab::Duplicates => return scan_duplicates(&options.folder, &options.excluded_dirs),
+        Tab::Clean => scan_clean(&options.excluded_dirs, cancel, &mut progress),
+        Tab::Duplicates => {
+            return scan_duplicates(
+                &options.folder,
+                &options.excluded_dirs,
+                cancel,
+                &mut progress,
+            );
+        }
         Tab::Big => {
             let mut skipped = Vec::new();
             let threshold = options.min_mb.saturating_mul(1024 * 1024);
-            let items = files_in(&options.folder, &options.excluded_dirs, &mut skipped)
+            let (files, scanned_count, cancelled) = files_in(
+                &options.folder,
+                &options.excluded_dirs,
+                cancel,
+                &mut skipped,
+                &mut progress,
+                "Recherche des gros fichiers…",
+            );
+            let items = files
                 .into_iter()
                 .filter(|(_, m)| m.len() >= threshold)
                 .map(|(p, m)| {
                     Item::new(p, m.len(), "Gros fichier", false).with_modified(file_modified_ts(&m))
                 })
                 .collect();
-            ScanReport { items, skipped }
+            ScanReport {
+                items,
+                skipped,
+                cancelled,
+                scanned_count,
+            }
         }
         Tab::Old => {
             let mut skipped = Vec::new();
             let min_age = options.days.saturating_mul(86400);
-            let items = files_in(&options.folder, &options.excluded_dirs, &mut skipped)
+            let (files, scanned_count, cancelled) = files_in(
+                &options.folder,
+                &options.excluded_dirs,
+                cancel,
+                &mut skipped,
+                &mut progress,
+                "Recherche des fichiers oubliés…",
+            );
+            let items = files
                 .into_iter()
                 .filter(|(_, m)| age(m).as_secs() >= min_age)
                 .map(|(p, m)| {
@@ -139,12 +289,37 @@ pub fn scan(options: &ScanOptions) -> ScanReport {
                         .with_modified(file_modified_ts(&m))
                 })
                 .collect();
-            ScanReport { items, skipped }
+            ScanReport {
+                items,
+                skipped,
+                cancelled,
+                scanned_count,
+            }
         }
-        Tab::Empty => scan_empty(&options.folder, &options.excluded_dirs),
-        Tab::Dev => scan_dev(&options.folder, &options.excluded_dirs),
-        Tab::Disk => scan_disk(&options.folder, &options.excluded_dirs),
-        Tab::Organize => scan_organize(&options.folder, options.by_month, &options.excluded_dirs),
+        Tab::Empty => scan_empty(
+            &options.folder,
+            &options.excluded_dirs,
+            cancel,
+            &mut progress,
+        ),
+        Tab::Dev => scan_dev(
+            &options.folder,
+            &options.excluded_dirs,
+            cancel,
+            &mut progress,
+        ),
+        Tab::Disk => scan_disk(
+            &options.folder,
+            &options.excluded_dirs,
+            cancel,
+            &mut progress,
+        ),
+        Tab::Organize => scan_organize(
+            &options.folder,
+            options.by_month,
+            &options.excluded_dirs,
+            cancel,
+        ),
         Tab::Startup => scan_startup(),
         Tab::Shred => ScanReport::default(),
     };
@@ -152,12 +327,22 @@ pub fn scan(options: &ScanOptions) -> ScanReport {
     report
 }
 
-fn scan_clean(excluded_dirs: &[PathBuf]) -> ScanReport {
+fn scan_clean(
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &mut ProgressReporter<'_>,
+) -> ScanReport {
     let mut report = ScanReport::default();
     let temp_dir = std::env::temp_dir();
+    progress.force(0, "Analyse des fichiers temporaires…", None);
     match fs::read_dir(&temp_dir) {
         Ok(entries) => {
             for entry_res in entries {
+                if cancel.load(Ordering::Relaxed) {
+                    report.cancelled = true;
+                    return report;
+                }
+                report.scanned_count += 1;
                 let entry = match entry_res {
                     Ok(e) => e,
                     Err(e) => {
@@ -180,17 +365,28 @@ fn scan_clean(excluded_dirs: &[PathBuf]) -> ScanReport {
                         continue;
                     }
                 };
-                if age(&meta) < Duration::from_secs(86400) {
+                if age(&meta) < TEMP_MIN_AGE {
                     continue;
                 }
-                let size = if meta.is_dir() {
-                    dir_size(&path, excluded_dirs)
+                let (size, checked, info) = if meta.is_dir() {
+                    let has_recent =
+                        dir_has_recent_entry(&path, TEMP_MIN_AGE, excluded_dirs, cancel);
+                    let dir_bytes = dir_size(&path, excluded_dirs, cancel);
+                    if has_recent {
+                        (dir_bytes, false, "Temporaire (activité récente)")
+                    } else {
+                        (dir_bytes, true, "Temporaire")
+                    }
                 } else {
-                    meta.len()
+                    (meta.len(), true, "Temporaire")
                 };
                 report.items.push(
-                    Item::new(path, size, "Temporaire", true)
-                        .with_modified(file_modified_ts(&meta)),
+                    Item::new(path, size, info, checked).with_modified(file_modified_ts(&meta)),
+                );
+                progress.emit(
+                    report.scanned_count,
+                    "Analyse des fichiers temporaires…",
+                    None,
                 );
             }
         }
@@ -201,6 +397,7 @@ fn scan_clean(excluded_dirs: &[PathBuf]) -> ScanReport {
         }
     }
 
+    progress.force(report.scanned_count, "Analyse des caches…", None);
     let mut caches: Vec<PathBuf> = Vec::new();
     if let Some(base) = dirs::cache_dir() {
         if cfg!(windows) {
@@ -261,6 +458,11 @@ fn scan_clean(excluded_dirs: &[PathBuf]) -> ScanReport {
 
     let mut seen = HashSet::new();
     for path in caches {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            return report;
+        }
+        report.scanned_count += 1;
         let key = path.to_string_lossy().to_lowercase();
         if is_symlink_or_reparse_point(&path) || is_protected(&path, excluded_dirs) {
             continue;
@@ -269,37 +471,142 @@ fn scan_clean(excluded_dirs: &[PathBuf]) -> ScanReport {
             .map(|m| m.file_type().is_dir())
             .unwrap_or(false);
         if is_real_dir && seen.insert(key) {
-            let size = dir_size(&path, excluded_dirs);
+            let size = dir_size(&path, excluded_dirs, cancel);
             if size > 0 {
                 report.items.push(Item::new(path, size, "Cache", true));
             }
         }
+        progress.emit(report.scanned_count, "Analyse des caches…", None);
     }
     report
 }
 
-pub fn scan_duplicates(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
+fn scan_duplicates(
+    folder: &Path,
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &mut ProgressReporter<'_>,
+) -> ScanReport {
     let mut skipped = Vec::new();
+
+    // Étape 1 : Regroupement par taille (zéro lecture de contenu).
+    progress.force(0, "Étape 1/3 : comparaison des tailles…", Some(0.05));
+    let (files, scanned_count, cancelled) = files_in(
+        folder,
+        excluded_dirs,
+        cancel,
+        &mut skipped,
+        progress,
+        "Étape 1/3 : comparaison des tailles…",
+    );
+    if cancelled {
+        return ScanReport {
+            items: Vec::new(),
+            skipped,
+            cancelled: true,
+            scanned_count,
+        };
+    }
+
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
-    for (path, meta) in files_in(folder, excluded_dirs, &mut skipped) {
+    for (path, meta) in files {
         if meta.len() > 0 {
             by_size.entry(meta.len()).or_default().push(path);
         }
     }
+    let size_candidates: Vec<(u64, Vec<PathBuf>)> = by_size
+        .into_iter()
+        .filter(|(_, paths)| paths.len() > 1)
+        .collect();
+    let total_partial: usize = size_candidates.iter().map(|(_, p)| p.len()).sum();
+
+    // Étape 2 : Hash partiel (début 64 Ko + fin 64 Ko, ou hash complet direct si <= 128 Ko).
+    let mut done_partial = 0usize;
+    let mut full_candidates: Vec<(u64, Vec<PathBuf>)> = Vec::new();
     let mut groups: Vec<(u64, Vec<PathBuf>)> = Vec::new();
-    for (size, paths) in by_size.into_iter().filter(|(_, p)| p.len() > 1) {
-        let mut by_hash: HashMap<blake3::Hash, Vec<PathBuf>> = HashMap::new();
+
+    for (size, paths) in size_candidates {
+        let mut by_partial: HashMap<blake3::Hash, Vec<PathBuf>> = HashMap::new();
         for path in paths {
-            match hash_file(&path) {
-                Ok(hash) => by_hash.entry(hash).or_default().push(path),
+            if cancel.load(Ordering::Relaxed) {
+                return ScanReport {
+                    items: Vec::new(),
+                    skipped,
+                    cancelled: true,
+                    scanned_count,
+                };
+            }
+            done_partial += 1;
+            let frac = if total_partial > 0 {
+                0.2 + 0.4 * (done_partial as f32 / total_partial as f32)
+            } else {
+                0.6
+            };
+            progress.emit(
+                scanned_count,
+                format!("Étape 2/3 : hash partiel ({done_partial}/{total_partial})…"),
+                Some(frac),
+            );
+            match hash_partial(&path, size) {
+                Ok(hash) => by_partial.entry(hash).or_default().push(path),
                 Err(e) => skipped.push(SkippedEntry::new(path, format_io_error(&e))),
             }
         }
-        for mut group in by_hash.into_values().filter(|g| g.len() > 1) {
+        for mut bucket in by_partial.into_values().filter(|g| g.len() > 1) {
+            if size <= PARTIAL_HASH_THRESHOLD {
+                // Déjà intégralement haché à l'étape 2.
+                bucket.sort_by_key(|p| fs::symlink_metadata(p).and_then(|m| m.modified()).ok());
+                groups.push((size, bucket));
+            } else {
+                full_candidates.push((size, bucket));
+            }
+        }
+    }
+
+    // Étape 3 : Hash complet uniquement pour les fichiers > 128 Ko partageant le même hash partiel.
+    let total_full: usize = full_candidates.iter().map(|(_, p)| p.len()).sum();
+    let mut done_full = 0usize;
+    for (size, paths) in full_candidates {
+        let mut by_full: HashMap<blake3::Hash, Vec<PathBuf>> = HashMap::new();
+        for path in paths {
+            if cancel.load(Ordering::Relaxed) {
+                return ScanReport {
+                    items: Vec::new(),
+                    skipped,
+                    cancelled: true,
+                    scanned_count,
+                };
+            }
+            done_full += 1;
+            let frac = if total_full > 0 {
+                0.6 + 0.4 * (done_full as f32 / total_full as f32)
+            } else {
+                1.0
+            };
+            progress.emit(
+                scanned_count,
+                format!("Étape 3/3 : hash complet ({done_full}/{total_full})…"),
+                Some(frac),
+            );
+            match hash_full(&path, cancel) {
+                Ok(Some(hash)) => by_full.entry(hash).or_default().push(path),
+                Ok(None) => {
+                    return ScanReport {
+                        items: Vec::new(),
+                        skipped,
+                        cancelled: true,
+                        scanned_count,
+                    };
+                }
+                Err(e) => skipped.push(SkippedEntry::new(path, format_io_error(&e))),
+            }
+        }
+        for mut group in by_full.into_values().filter(|g| g.len() > 1) {
             group.sort_by_key(|p| fs::symlink_metadata(p).and_then(|m| m.modified()).ok());
             groups.push((size, group));
         }
     }
+
     groups.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut items = Vec::new();
     for (number, (size, group)) in groups.into_iter().enumerate() {
@@ -316,23 +623,38 @@ pub fn scan_duplicates(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
             );
         }
     }
-    ScanReport { items, skipped }
+    ScanReport {
+        items,
+        skipped,
+        cancelled: false,
+        scanned_count,
+    }
 }
 
-pub fn scan_empty(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
+fn scan_empty(
+    folder: &Path,
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &mut ProgressReporter<'_>,
+) -> ScanReport {
     let mut report = ScanReport::default();
     for entry_res in WalkDir::new(folder)
         .follow_links(false)
         .min_depth(1)
         .into_iter()
         .filter_entry(|e| {
-            // Garde les liens cassés visibles mais ne descend pas dans les liens/jonctions.
             if is_symlink_or_reparse_point(e.path()) {
                 return e.file_type().is_symlink();
             }
             allowed_entry(e, excluded_dirs)
         })
     {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            return report;
+        }
+        report.scanned_count += 1;
+        progress.emit(report.scanned_count, "Recherche d'éléments vides…", None);
         let entry = match entry_res {
             Ok(e) => e,
             Err(e) => {
@@ -373,13 +695,24 @@ pub fn scan_empty(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
     report
 }
 
-pub fn scan_dev(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
+fn scan_dev(
+    folder: &Path,
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &mut ProgressReporter<'_>,
+) -> ScanReport {
     let mut report = ScanReport::default();
     let mut walker = WalkDir::new(folder)
         .follow_links(false)
         .min_depth(1)
         .into_iter();
     while let Some(result) = walker.next() {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            return report;
+        }
+        report.scanned_count += 1;
+        progress.emit(report.scanned_count, "Analyse des projets…", None);
         let entry = match result {
             Ok(e) => e,
             Err(e) => {
@@ -427,7 +760,7 @@ pub fn scan_dev(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
         if found {
             report.items.push(Item::new(
                 path.to_path_buf(),
-                dir_size(path, excluded_dirs),
+                dir_size(path, excluded_dirs, cancel),
                 name,
                 false,
             ));
@@ -437,7 +770,12 @@ pub fn scan_dev(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
     report
 }
 
-pub fn scan_disk(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
+fn scan_disk(
+    folder: &Path,
+    excluded_dirs: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &mut ProgressReporter<'_>,
+) -> ScanReport {
     let mut report = ScanReport::default();
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -448,17 +786,35 @@ pub fn scan_disk(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
             return report;
         }
     };
-    for entry_res in entries {
-        let entry = match entry_res {
-            Ok(e) => e,
+    let collected: Vec<PathBuf> = entries
+        .filter_map(|res| match res {
+            Ok(e) => Some(e.path()),
             Err(e) => {
                 report
                     .skipped
                     .push(SkippedEntry::new(folder.to_path_buf(), format_io_error(&e)));
-                continue;
+                None
             }
+        })
+        .collect();
+    let total = collected.len();
+
+    for (idx, path) in collected.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            return report;
+        }
+        report.scanned_count = idx + 1;
+        let frac = if total > 0 {
+            Some(idx as f32 / total as f32)
+        } else {
+            None
         };
-        let path = entry.path();
+        progress.emit(
+            report.scanned_count,
+            format!("Calcul de la taille ({}/{total})…", idx + 1),
+            frac,
+        );
         if is_symlink_or_reparse_point(&path) {
             continue;
         }
@@ -472,7 +828,7 @@ pub fn scan_disk(folder: &Path, excluded_dirs: &[PathBuf]) -> ScanReport {
             }
         };
         let (size, label) = if meta.is_dir() {
-            (dir_size(&path, excluded_dirs), "Dossier")
+            (dir_size(&path, excluded_dirs, cancel), "Dossier")
         } else {
             (meta.len(), "Fichier")
         };
@@ -560,9 +916,14 @@ mod tests {
         }
     }
 
+    fn run_scan(options: &ScanOptions) -> ScanReport {
+        let cancel = AtomicBool::new(false);
+        scan(options, &cancel, &mut |_, _, _| {})
+    }
+
     #[test]
-    fn test_scan_duplicates_by_hash() {
-        let tmp = TempTestDir::new("duplicates");
+    fn test_scan_duplicates_small_files() {
+        let tmp = TempTestDir::new("duplicates_small");
         let a = tmp.path().join("a.txt");
         let b = tmp.path().join("b.txt");
         let c = tmp.path().join("c.txt");
@@ -572,13 +933,97 @@ mod tests {
         fs::write(&c, b"contenu different").unwrap();
         fs::write(&empty, b"").unwrap();
 
-        let report = scan_duplicates(tmp.path(), &[]);
+        let opts = ScanOptions {
+            tab: Tab::Duplicates,
+            folder: tmp.path().to_path_buf(),
+            min_mb: 1,
+            days: 1,
+            by_month: false,
+            excluded_dirs: Vec::new(),
+        };
+        let report = run_scan(&opts);
         assert_eq!(report.items.len(), 2);
         assert_eq!(report.items.iter().filter(|i| !i.checked).count(), 1);
         assert_eq!(report.items.iter().filter(|i| i.checked).count(), 1);
         assert!(report.items.iter().any(|i| i.info.contains("à garder")));
         assert!(report.items.iter().any(|i| i.info.contains("copie")));
         assert!(report.items.iter().all(|i| i.group_id == Some(1)));
+    }
+
+    #[test]
+    fn test_scan_duplicates_three_stage_large_files() {
+        let tmp = TempTestDir::new("duplicates_large");
+        let size = 200 * 1024;
+        let base = vec![7u8; size];
+        let mut same_edges_diff_mid = base.clone();
+        same_edges_diff_mid[100 * 1024] = 99;
+        let mut diff_start = base.clone();
+        diff_start[0] = 42;
+
+        let dup1 = tmp.path().join("dup1.bin");
+        let dup2 = tmp.path().join("dup2.bin");
+        let mid_diff = tmp.path().join("mid_diff.bin");
+        let edge_diff = tmp.path().join("edge_diff.bin");
+        fs::write(&dup1, &base).unwrap();
+        fs::write(&dup2, &base).unwrap();
+        fs::write(&mid_diff, &same_edges_diff_mid).unwrap();
+        fs::write(&edge_diff, &diff_start).unwrap();
+
+        let opts = ScanOptions {
+            tab: Tab::Duplicates,
+            folder: tmp.path().to_path_buf(),
+            min_mb: 1,
+            days: 1,
+            by_month: false,
+            excluded_dirs: Vec::new(),
+        };
+        let report = run_scan(&opts);
+        assert_eq!(report.items.len(), 2);
+        assert!(report.items.iter().any(|i| i.path == dup1));
+        assert!(report.items.iter().any(|i| i.path == dup2));
+        assert!(!report.items.iter().any(|i| i.path == mid_diff));
+        assert!(!report.items.iter().any(|i| i.path == edge_diff));
+    }
+
+    #[test]
+    fn test_scan_cancellation() {
+        let tmp = TempTestDir::new("cancel");
+        for i in 0..5 {
+            fs::write(tmp.path().join(format!("f{i}.txt")), b"hello").unwrap();
+        }
+        let cancel = AtomicBool::new(true);
+        let opts = ScanOptions {
+            tab: Tab::Old,
+            folder: tmp.path().to_path_buf(),
+            min_mb: 1,
+            days: 0,
+            by_month: false,
+            excluded_dirs: Vec::new(),
+        };
+        let report = scan(&opts, &cancel, &mut |_, _, _| {});
+        assert!(report.cancelled);
+    }
+
+    #[test]
+    fn test_dir_has_recent_entry() {
+        let tmp = TempTestDir::new("temp_recent");
+        let sub = tmp.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        let cancel = AtomicBool::new(false);
+        assert!(!dir_has_recent_entry(
+            &sub,
+            Duration::from_secs(60),
+            &[],
+            &cancel
+        ));
+
+        fs::write(sub.join("active.tmp"), b"en cours").unwrap();
+        assert!(dir_has_recent_entry(
+            &sub,
+            Duration::from_secs(60),
+            &[],
+            &cancel
+        ));
     }
 
     #[test]
@@ -597,7 +1042,7 @@ mod tests {
             by_month: false,
             excluded_dirs: Vec::new(),
         };
-        let big_report = scan(&big_opts);
+        let big_report = run_scan(&big_opts);
         assert_eq!(big_report.items.len(), 1);
         assert_eq!(big_report.items[0].path, big);
 
@@ -609,13 +1054,13 @@ mod tests {
             by_month: false,
             excluded_dirs: Vec::new(),
         };
-        assert!(scan(&old_opts).items.is_empty());
+        assert!(run_scan(&old_opts).items.is_empty());
 
         let zero_days_opts = ScanOptions {
             days: 0,
             ..old_opts
         };
-        assert_eq!(scan(&zero_days_opts).items.len(), 2);
+        assert_eq!(run_scan(&zero_days_opts).items.len(), 2);
     }
 
     #[test]
@@ -630,7 +1075,15 @@ mod tests {
         fs::write(&empty_file, b"").unwrap();
         fs::write(&non_empty_file, b"ok").unwrap();
 
-        let report = scan_empty(tmp.path(), &[]);
+        let opts = ScanOptions {
+            tab: Tab::Empty,
+            folder: tmp.path().to_path_buf(),
+            min_mb: 1,
+            days: 1,
+            by_month: false,
+            excluded_dirs: Vec::new(),
+        };
+        let report = run_scan(&opts);
         assert_eq!(report.items.len(), 2);
         assert!(
             report
@@ -667,7 +1120,15 @@ mod tests {
         let fake = tmp.path().join("faux");
         fs::create_dir_all(fake.join("target")).unwrap();
 
-        let report = scan_dev(tmp.path(), &[]);
+        let opts = ScanOptions {
+            tab: Tab::Dev,
+            folder: tmp.path().to_path_buf(),
+            min_mb: 1,
+            days: 1,
+            by_month: false,
+            excluded_dirs: Vec::new(),
+        };
+        let report = run_scan(&opts);
         assert_eq!(report.items.len(), 3);
         assert!(
             report
@@ -693,7 +1154,15 @@ mod tests {
         fs::write(sub.join("b.bin"), vec![2u8; 300]).unwrap();
         fs::write(tmp.path().join("racine.bin"), vec![3u8; 200]).unwrap();
 
-        let report = scan_disk(tmp.path(), &[]);
+        let opts = ScanOptions {
+            tab: Tab::Disk,
+            folder: tmp.path().to_path_buf(),
+            min_mb: 1,
+            days: 1,
+            by_month: false,
+            excluded_dirs: Vec::new(),
+        };
+        let report = run_scan(&opts);
         assert_eq!(report.items.len(), 2);
         let dir_item = report.items.iter().find(|i| i.path == sub).unwrap();
         assert_eq!(dir_item.size, 800);
@@ -721,7 +1190,8 @@ mod tests {
         fs::write(&hidden, b"SECRET=1").unwrap();
         fs::create_dir(&sub).unwrap();
 
-        let scan_report = scan_organize(tmp.path(), false, &[]);
+        let cancel = AtomicBool::new(false);
+        let scan_report = scan_organize(tmp.path(), false, &[], &cancel);
         assert_eq!(scan_report.items.len(), 3);
         assert!(!scan_report.items.iter().any(|i| i.path == hidden));
 

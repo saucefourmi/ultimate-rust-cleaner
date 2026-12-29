@@ -160,6 +160,8 @@ impl SkippedEntry {
 pub struct ScanReport {
     pub items: Vec<Item>,
     pub skipped: Vec<SkippedEntry>,
+    pub cancelled: bool,
+    pub scanned_count: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -248,6 +250,11 @@ pub struct ActionReport {
 }
 
 pub enum WorkerMsg {
+    Progress {
+        scanned: usize,
+        stage: String,
+        fraction: Option<f32>,
+    },
     ScanDone(ScanReport),
     ActionDone(ActionReport),
 }
