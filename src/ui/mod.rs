@@ -1,4 +1,5 @@
 mod dashboard;
+mod disk_chart;
 mod results;
 mod theme;
 
@@ -718,6 +719,17 @@ impl eframe::App for CleanerApp {
 
                 ui.add_enabled_ui(enabled, |ui| {
                     self.controls(ui, &palette);
+                    if self.tab == Tab::Disk {
+                        ui.add_space(4.0);
+                        if let Some(target_dir) =
+                            disk_chart::show_disk_chart(ui, &palette, &self.folder, &self.items)
+                        {
+                            self.folder = target_dir;
+                            self.persist_config();
+                            self.start_scan();
+                            return;
+                        }
+                    }
                     ui.add_space(4.0);
                     let mut feedback = None;
                     let open_folder = show_results(
