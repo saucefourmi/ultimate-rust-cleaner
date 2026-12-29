@@ -5,18 +5,6 @@ use eframe::egui::{self, Color32, Rounding, Stroke, Vec2};
 use crate::models::{Item, human_size};
 use crate::ui::theme::{Palette, card_frame};
 
-const CHART_COLORS: [Color32; 9] = [
-    Color32::from_rgb(59, 130, 246),  // Bleu
-    Color32::from_rgb(16, 185, 129),  // Émeraude
-    Color32::from_rgb(245, 158, 11),  // Ambre
-    Color32::from_rgb(139, 92, 246),  // Violet
-    Color32::from_rgb(236, 72, 153),  // Rose
-    Color32::from_rgb(20, 184, 166),  // Sarcelle
-    Color32::from_rgb(249, 115, 22),  // Orange
-    Color32::from_rgb(99, 102, 241),  // Indigo
-    Color32::from_rgb(120, 130, 148), // Gris « Autres »
-];
-
 pub fn show_disk_chart(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -32,7 +20,7 @@ pub fn show_disk_chart(
         ui.label(egui::RichText::new("Chemin :").color(palette.muted));
         for (idx, anc) in ancestors.iter().enumerate() {
             if idx > 0 {
-                ui.label(egui::RichText::new("›").color(palette.muted));
+                ui.label(egui::RichText::new("›").color(palette.subtle));
             }
             let name = anc
                 .file_name()
@@ -59,6 +47,7 @@ pub fn show_disk_chart(
         return navigate_to;
     }
 
+    let chart_colors = palette.chart_colors();
     let top_count = 8.min(sorted.len());
     let mut segments: Vec<(String, u64, bool, Option<PathBuf>, Color32)> = Vec::new();
     let mut top_sum = 0u64;
@@ -75,7 +64,7 @@ pub fn show_disk_chart(
             item.size,
             is_dir,
             is_dir.then(|| item.path.clone()),
-            CHART_COLORS[i],
+            chart_colors[i],
         ));
     }
     if sorted.len() > top_count && total_bytes > top_sum {
@@ -85,7 +74,7 @@ pub fn show_disk_chart(
             total_bytes - top_sum,
             false,
             None,
-            CHART_COLORS[8],
+            chart_colors[8],
         ));
     }
 
@@ -95,7 +84,8 @@ pub fn show_disk_chart(
             ui.label(
                 egui::RichText::new("Répartition de l'espace")
                     .strong()
-                    .size(14.0),
+                    .size(14.0)
+                    .color(palette.text_strong),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -165,8 +155,11 @@ pub fn show_disk_chart(
             };
             ui.painter().rect_filled(seg_rect, rounding, fill);
             if resp.hovered() {
-                ui.painter()
-                    .rect_stroke(seg_rect, rounding, Stroke::new(1.5_f32, Color32::WHITE));
+                ui.painter().rect_stroke(
+                    seg_rect,
+                    rounding,
+                    Stroke::new(1.5_f32, palette.text_strong),
+                );
             }
             let hint = if *is_dir {
                 "\nCliquez pour ouvrir ce dossier."

@@ -22,7 +22,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "UltimateRustCleaner",
         options,
-        Box::new(|_cc| Ok(Box::new(ui::CleanerApp::new()))),
+        Box::new(|cc| {
+            ui::configure_fonts(&cc.egui_ctx);
+            Ok(Box::new(ui::CleanerApp::new()))
+        }),
     )
 }
 

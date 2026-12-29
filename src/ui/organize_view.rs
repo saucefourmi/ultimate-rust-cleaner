@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use eframe::egui::{self, Color32, Rounding};
+use eframe::egui::{self, Rounding};
 
 use crate::actions::open_in_file_manager;
 use crate::models::{CustomRule, Item, human_size, now_unix_secs};
@@ -60,7 +60,7 @@ pub fn show_organize(
         let sim_btn = egui::Button::new(
             egui::RichText::new("Simuler le rangement")
                 .strong()
-                .color(Color32::WHITE),
+                .color(palette.on_accent),
         )
         .fill(palette.accent)
         .rounding(Rounding::same(6.0));
@@ -124,14 +124,14 @@ pub fn show_organize(
                     if ui.checkbox(&mut rule.enabled, "").changed() {
                         action = Some(OrganizeAction::RulesChanged);
                     }
-                    ui.label(egui::RichText::new(&rule.name).strong());
+                    ui.label(
+                        egui::RichText::new(&rule.name)
+                            .strong()
+                            .color(palette.text_strong),
+                    );
                     if !rule.extensions.is_empty() {
-                        pill(
-                            ui,
-                            &format!("ext: {}", rule.extensions.join(", ")),
-                            palette.accent,
-                            palette.accent_soft,
-                        );
+                        let (fg, bg) = palette.accent_pill();
+                        pill(ui, &format!("ext: {}", rule.extensions.join(", ")), fg, bg);
                     }
                     if !rule.name_contains.trim().is_empty() {
                         pill(
@@ -157,7 +157,11 @@ pub fn show_organize(
             }
 
             ui.separator();
-            ui.label(egui::RichText::new("Ajouter une règle").strong());
+            ui.label(
+                egui::RichText::new("Ajouter une règle")
+                    .strong()
+                    .color(palette.text_strong),
+            );
             ui.horizontal_wrapped(|ui| {
                 ui.label("Nom :");
                 ui.add(
@@ -286,7 +290,8 @@ pub fn show_organize(
                         .unwrap_or_else(|| item.info.clone());
                     pill(ui, &rel_dest, palette.safe, palette.safe_bg);
                     if item.info.starts_with("Règle") {
-                        pill(ui, &item.info, palette.accent, palette.accent_soft);
+                        let (fg, bg) = palette.accent_pill();
+                        pill(ui, &item.info, fg, bg);
                     }
                     if ui.small_button("Emplacement").clicked() {
                         match open_in_file_manager(&item.path) {

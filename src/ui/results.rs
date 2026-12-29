@@ -85,20 +85,6 @@ pub fn show_results(
         }
     });
 
-    ui.horizontal_wrapped(|ui| {
-        if tab != Tab::Startup {
-            pill(
-                ui,
-                &format!(
-                    "Sélection : {selected_count} élément(s) — {}",
-                    human_size(selected_bytes)
-                ),
-                palette.accent,
-                palette.accent_soft,
-            );
-        }
-    });
-
     let query = view.search.trim().to_lowercase();
     let mut visible_indices: Vec<usize> = items
         .iter()
@@ -117,6 +103,29 @@ pub fn show_results(
         })
         .map(|(idx, _)| idx)
         .collect();
+
+    ui.horizontal_wrapped(|ui| {
+        if tab != Tab::Startup {
+            let (fg, bg) = palette.accent_pill();
+            pill(
+                ui,
+                &format!(
+                    "Sélection : {selected_count} élément(s) — {}",
+                    human_size(selected_bytes)
+                ),
+                fg,
+                bg,
+            );
+        }
+        if !query.is_empty() {
+            pill(
+                ui,
+                &format!("Recherche : {} résultat(s)", visible_indices.len()),
+                palette.highlight_fg,
+                palette.highlight_bg,
+            );
+        }
+    });
 
     visible_indices.sort_by(|&a, &b| {
         let ia = &items[a];
@@ -201,7 +210,7 @@ pub fn show_results(
                     } else if item.info.contains("récente") || item.info.contains("copie") {
                         (palette.review, palette.review_bg)
                     } else {
-                        (palette.text, palette.card)
+                        (palette.text, palette.elevated)
                     };
                     pill(ui, &item.info, fg, bg);
 

@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Rounding, Stroke, Vec2};
+use eframe::egui::{self, Rounding, Stroke, Vec2};
 
 use crate::models::{DashboardSummary, HistoryEntry, ReminderStatus, Tab, human_size, tab_meta};
 use crate::ui::theme::{Palette, card_frame, risk_badge};
@@ -25,7 +25,8 @@ pub fn show(
                 ui.label(
                     egui::RichText::new("Bienvenue sur UltimateRustCleaner")
                         .size(20.0)
-                        .strong(),
+                        .strong()
+                        .color(palette.text_strong),
                 );
                 ui.label(
                     egui::RichText::new(
@@ -38,7 +39,7 @@ pub fn show(
                 let btn = egui::Button::new(
                     egui::RichText::new("  Analyser maintenant  ")
                         .strong()
-                        .color(Color32::WHITE),
+                        .color(palette.on_accent),
                 )
                 .fill(palette.accent)
                 .rounding(Rounding::same(8.0))
@@ -68,7 +69,7 @@ pub fn show(
                 .inner_margin(egui::Margin::same(12.0))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(msg).color(palette.text).strong());
+                        ui.label(egui::RichText::new(msg).color(palette.text_strong).strong());
                         if ui.add_enabled(!busy, egui::Button::new("Analyser maintenant")).clicked() {
                             action = Some(DashboardAction::AnalyzeNow);
                         }
@@ -118,7 +119,7 @@ pub fn show(
                         egui::RichText::new(
                             "Cliquez sur « Analyser maintenant » pour mesurer l'espace récupérable.",
                         )
-                        .color(palette.muted),
+                        .color(palette.subtle),
                     );
                 }
             });
@@ -131,7 +132,12 @@ pub fn show(
                 );
                 ui.add_space(4.0);
                 if let Some(entry) = last_action {
-                    ui.label(egui::RichText::new(&entry.action).size(19.0).strong());
+                    ui.label(
+                        egui::RichText::new(&entry.action)
+                            .size(19.0)
+                            .strong()
+                            .color(palette.text_strong),
+                    );
                     ui.label(
                         egui::RichText::new(format!(
                             "{} — {} élément(s), {}",
@@ -161,14 +167,19 @@ pub fn show(
                         egui::RichText::new(
                             "Toutes vos opérations seront enregistrées localement dans l'historique.",
                         )
-                        .color(palette.muted),
+                        .color(palette.subtle),
                     );
                 }
             });
         });
 
         ui.add_space(12.0);
-        ui.label(egui::RichText::new("Espace disque").size(16.0).strong());
+        ui.label(
+            egui::RichText::new("Espace disque")
+                .size(16.0)
+                .strong()
+                .color(palette.text_strong),
+        );
         ui.add_space(4.0);
 
         if let Some(s) = summary
@@ -190,7 +201,11 @@ pub fn show(
                 };
                 card_frame(palette).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(&disk.name).strong());
+                        ui.label(
+                            egui::RichText::new(&disk.name)
+                                .strong()
+                                .color(palette.text_strong),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 egui::RichText::new(format!(
@@ -218,13 +233,18 @@ pub fn show(
                     egui::RichText::new(
                         "Les disques seront affichés dès la fin de l'analyse.",
                     )
-                    .color(palette.muted),
+                    .color(palette.subtle),
                 );
             });
         }
 
         ui.add_space(12.0);
-        ui.label(egui::RichText::new("Accès rapide").size(16.0).strong());
+        ui.label(
+            egui::RichText::new("Accès rapide")
+                .size(16.0)
+                .strong()
+                .color(palette.text_strong),
+        );
         ui.add_space(4.0);
 
         let shortcuts = [Tab::Clean, Tab::Duplicates, Tab::Disk, Tab::Organize];
@@ -233,7 +253,12 @@ pub fn show(
                 let meta = tab_meta(*tab);
                 card_frame(palette).show(&mut cols[idx % 2], |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(meta.label).strong().size(15.0));
+                        ui.label(
+                            egui::RichText::new(meta.label)
+                                .strong()
+                                .size(15.0)
+                                .color(palette.text_strong),
+                        );
                         risk_badge(ui, meta.risk, palette);
                     });
                     ui.label(egui::RichText::new(meta.description).color(palette.muted));

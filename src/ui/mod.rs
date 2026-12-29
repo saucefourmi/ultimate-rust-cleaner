@@ -31,6 +31,7 @@ use crate::ui::dashboard::DashboardAction;
 use crate::ui::organize_view::{OrganizeAction, OrganizeParams, OrganizeViewState, show_organize};
 use crate::ui::results::{ResultsViewState, show_results, show_skipped_panel};
 use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
+pub use crate::ui::theme::configure_fonts;
 use crate::ui::theme::{Palette, apply_theme, draw_nav_icon, pill, risk_badge};
 
 pub struct CleanerApp {
@@ -335,12 +336,12 @@ impl CleanerApp {
                     egui::RichText::new("UltimateRustCleaner")
                         .size(16.0)
                         .strong()
-                        .color(palette.text),
+                        .color(palette.text_strong),
                 );
                 ui.label(
                     egui::RichText::new("Nettoyage local & sûr")
                         .size(11.5)
-                        .color(palette.muted),
+                        .color(palette.subtle),
                 );
                 ui.add_space(10.0);
                 ui.separator();
@@ -355,30 +356,45 @@ impl CleanerApp {
                                 egui::Sense::click(),
                             );
                             let bg = if selected {
-                                palette.accent_soft
+                                palette.selection_bg
                             } else if resp.hovered() {
-                                palette.card
+                                palette.elevated
                             } else {
                                 Color32::TRANSPARENT
                             };
-                            let fg = if selected {
+                            let icon_fg = if selected {
                                 palette.accent
+                            } else if resp.hovered() {
+                                palette.text_strong
+                            } else {
+                                palette.muted
+                            };
+                            let text_fg = if selected || resp.hovered() {
+                                palette.text_strong
                             } else {
                                 palette.text
                             };
                             ui.painter().rect_filled(rect, Rounding::same(7.0), bg);
+                            if selected {
+                                let bar = egui::Rect::from_min_max(
+                                    egui::Pos2::new(rect.left(), rect.top() + 5.0),
+                                    egui::Pos2::new(rect.left() + 3.0, rect.bottom() - 5.0),
+                                );
+                                ui.painter()
+                                    .rect_filled(bar, Rounding::same(1.5), palette.accent);
+                            }
                             draw_nav_icon(
                                 ui.painter(),
                                 egui::Pos2::new(rect.left() + 16.0, rect.center().y),
                                 meta.tab,
-                                fg,
+                                icon_fg,
                             );
                             ui.painter().text(
                                 egui::Pos2::new(rect.left() + 34.0, rect.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 meta.label,
                                 egui::FontId::proportional(13.5),
-                                fg,
+                                text_fg,
                             );
                             if meta.tab == Tab::Dashboard && reminder_due {
                                 ui.painter().circle_filled(
@@ -494,7 +510,7 @@ impl CleanerApp {
                 let analyze_btn = egui::Button::new(
                     egui::RichText::new("Analyser")
                         .strong()
-                        .color(Color32::WHITE),
+                        .color(palette.on_accent),
                 )
                 .fill(palette.accent)
                 .rounding(Rounding::same(6.0));
@@ -545,7 +561,7 @@ impl CleanerApp {
                     let mut btn = egui::Button::new(label);
                     if action == ActionKind::Shred && selected {
                         btn = egui::Button::new(
-                            egui::RichText::new(label).color(Color32::WHITE).strong(),
+                            egui::RichText::new(label).color(palette.on_accent).strong(),
                         )
                         .fill(palette.caution);
                     }
@@ -737,14 +753,14 @@ impl CleanerApp {
                     let confirm_btn = if needs_explicit_ack {
                         egui::Button::new(
                             egui::RichText::new(confirm_label)
-                                .color(Color32::WHITE)
+                                .color(palette.on_accent)
                                 .strong(),
                         )
                         .fill(palette.caution)
                     } else {
                         egui::Button::new(
                             egui::RichText::new(confirm_label)
-                                .color(Color32::WHITE)
+                                .color(palette.on_accent)
                                 .strong(),
                         )
                         .fill(palette.accent)
@@ -871,7 +887,7 @@ impl eframe::App for CleanerApp {
             .frame(
                 egui::Frame::none()
                     .fill(palette.bg)
-                    .inner_margin(egui::Margin::same(18.0)),
+                    .inner_margin(egui::Margin::same(20.0)),
             )
             .show(ctx, |ui| {
                 if self.tab == Tab::Dashboard {
@@ -900,7 +916,12 @@ impl eframe::App for CleanerApp {
 
                 let meta = tab_meta(self.tab);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(meta.label).size(20.0).strong());
+                    ui.label(
+                        egui::RichText::new(meta.label)
+                            .size(20.0)
+                            .strong()
+                            .color(palette.text_strong),
+                    );
                     risk_badge(ui, meta.risk, &palette);
                 });
                 ui.label(egui::RichText::new(meta.description).color(palette.muted));

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use eframe::egui::{self, Color32, Frame, Margin, Painter, Pos2, Rounding, Stroke, Vec2};
 
 use crate::models::{RiskLevel, Tab, ThemeMode};
@@ -6,56 +8,135 @@ pub struct Palette {
     pub bg: Color32,
     pub sidebar: Color32,
     pub card: Color32,
+    pub elevated: Color32,
     pub border: Color32,
     pub text: Color32,
+    pub text_strong: Color32,
     pub muted: Color32,
+    pub subtle: Color32,
     pub accent: Color32,
     pub accent_soft: Color32,
+    pub on_accent: Color32,
+    pub selection_bg: Color32,
+    pub highlight_bg: Color32,
+    pub highlight_fg: Color32,
     pub safe: Color32,
     pub safe_bg: Color32,
     pub review: Color32,
     pub review_bg: Color32,
     pub caution: Color32,
     pub caution_bg: Color32,
+    pub info: Color32,
+    pub teal: Color32,
+    pub plum: Color32,
 }
 
 impl Palette {
     pub fn for_mode(mode: ThemeMode) -> Self {
         match mode {
+            // Thème éditorial Claude Code Dark : charbon chaud mat + terracotta + ivoire doux.
             ThemeMode::Dark => Self {
-                bg: Color32::from_rgb(17, 20, 27),
-                sidebar: Color32::from_rgb(23, 27, 36),
-                card: Color32::from_rgb(29, 34, 46),
-                border: Color32::from_rgb(47, 55, 72),
-                text: Color32::from_rgb(232, 236, 244),
-                muted: Color32::from_rgb(148, 158, 178),
-                accent: Color32::from_rgb(79, 148, 255),
-                accent_soft: Color32::from_rgb(33, 52, 86),
-                safe: Color32::from_rgb(66, 198, 130),
-                safe_bg: Color32::from_rgb(24, 56, 42),
-                review: Color32::from_rgb(245, 176, 65),
-                review_bg: Color32::from_rgb(64, 48, 22),
-                caution: Color32::from_rgb(242, 95, 92),
-                caution_bg: Color32::from_rgb(66, 30, 32),
+                bg: Color32::from_rgb(0x18, 0x17, 0x16),
+                sidebar: Color32::from_rgb(0x26, 0x24, 0x21),
+                card: Color32::from_rgb(0x26, 0x24, 0x21),
+                elevated: Color32::from_rgb(0x33, 0x30, 0x2c),
+                border: Color32::from_rgb(0x59, 0x54, 0x4c),
+                text: Color32::from_rgb(0xed, 0xea, 0xe3),
+                text_strong: Color32::from_rgb(0xf6, 0xf4, 0xef),
+                muted: Color32::from_rgb(0x9e, 0x98, 0x8c),
+                subtle: Color32::from_rgb(0x7c, 0x76, 0x6b),
+                accent: Color32::from_rgb(0xd9, 0x77, 0x57),
+                accent_soft: Color32::from_rgb(0xe8, 0x9a, 0x7e),
+                on_accent: Color32::from_rgb(0x18, 0x17, 0x16),
+                selection_bg: Color32::from_rgb(0x44, 0x32, 0x2a),
+                highlight_bg: Color32::from_rgb(0xb1, 0xad, 0xa1),
+                highlight_fg: Color32::from_rgb(0x18, 0x17, 0x16),
+                safe: Color32::from_rgb(0x8e, 0xb8, 0x8a),
+                safe_bg: Color32::from_rgb(0x28, 0x33, 0x26),
+                review: Color32::from_rgb(0xe2, 0xb8, 0x72),
+                review_bg: Color32::from_rgb(0x3a, 0x31, 0x21),
+                caution: Color32::from_rgb(0xe0, 0x7a, 0x5f),
+                caution_bg: Color32::from_rgb(0x3d, 0x26, 0x20),
+                info: Color32::from_rgb(0x84, 0xa9, 0xc9),
+                teal: Color32::from_rgb(0x7e, 0xb5, 0xad),
+                plum: Color32::from_rgb(0xc2, 0x94, 0xb4),
             },
+            // Variante claire harmonisée : parchemin éditorial chaud + terracotta.
             ThemeMode::Light => Self {
-                bg: Color32::from_rgb(245, 247, 251),
-                sidebar: Color32::from_rgb(255, 255, 255),
-                card: Color32::from_rgb(255, 255, 255),
-                border: Color32::from_rgb(218, 224, 235),
-                text: Color32::from_rgb(28, 34, 46),
-                muted: Color32::from_rgb(102, 112, 133),
-                accent: Color32::from_rgb(37, 99, 235),
-                accent_soft: Color32::from_rgb(225, 236, 255),
-                safe: Color32::from_rgb(22, 138, 84),
-                safe_bg: Color32::from_rgb(222, 247, 234),
-                review: Color32::from_rgb(180, 108, 14),
-                review_bg: Color32::from_rgb(254, 241, 214),
-                caution: Color32::from_rgb(200, 44, 44),
-                caution_bg: Color32::from_rgb(254, 226, 226),
+                bg: Color32::from_rgb(0xf6, 0xf4, 0xef),
+                sidebar: Color32::from_rgb(0xed, 0xea, 0xe3),
+                card: Color32::from_rgb(0xfa, 0xf8, 0xf4),
+                elevated: Color32::from_rgb(0xe8, 0xe4, 0xdc),
+                border: Color32::from_rgb(0xd1, 0xca, 0xbe),
+                text: Color32::from_rgb(0x26, 0x24, 0x21),
+                text_strong: Color32::from_rgb(0x18, 0x17, 0x16),
+                muted: Color32::from_rgb(0x6e, 0x68, 0x5e),
+                subtle: Color32::from_rgb(0x8f, 0x89, 0x7e),
+                accent: Color32::from_rgb(0xc2, 0x5e, 0x3e),
+                accent_soft: Color32::from_rgb(0xa8, 0x4c, 0x30),
+                on_accent: Color32::from_rgb(0xf6, 0xf4, 0xef),
+                selection_bg: Color32::from_rgb(0xf2, 0xdf, 0xd6),
+                highlight_bg: Color32::from_rgb(0x44, 0x32, 0x2a),
+                highlight_fg: Color32::from_rgb(0xf6, 0xf4, 0xef),
+                safe: Color32::from_rgb(0x3b, 0x75, 0x3a),
+                safe_bg: Color32::from_rgb(0xe4, 0xf0, 0xe3),
+                review: Color32::from_rgb(0x9e, 0x6b, 0x1a),
+                review_bg: Color32::from_rgb(0xf7, 0xec, 0xd4),
+                caution: Color32::from_rgb(0xb8, 0x45, 0x32),
+                caution_bg: Color32::from_rgb(0xf9, 0xe1, 0xdb),
+                info: Color32::from_rgb(0x45, 0x6f, 0x94),
+                teal: Color32::from_rgb(0x3d, 0x7a, 0x72),
+                plum: Color32::from_rgb(0x87, 0x54, 0x78),
             },
         }
     }
+
+    pub fn accent_pill(&self) -> (Color32, Color32) {
+        (self.accent_soft, self.selection_bg)
+    }
+
+    pub fn chart_colors(&self) -> [Color32; 9] {
+        [
+            self.accent,
+            self.safe,
+            self.review,
+            self.info,
+            self.plum,
+            self.teal,
+            self.accent_soft,
+            self.caution,
+            self.subtle,
+        ]
+    }
+}
+
+pub fn configure_fonts(ctx: &egui::Context) {
+    let mut candidates = vec![PathBuf::from(r"C:\Windows\Fonts\CascadiaMono.ttf")];
+    if let Some(local_data) = dirs::data_local_dir() {
+        candidates.push(
+            local_data
+                .join("Microsoft")
+                .join("Windows")
+                .join("Fonts")
+                .join("CascadiaMono.ttf"),
+        );
+    }
+
+    let Some(bytes) = candidates.into_iter().find_map(|p| std::fs::read(p).ok()) else {
+        return;
+    };
+
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "cascadia_mono".to_owned(),
+        egui::FontData::from_owned(bytes),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default()
+        .insert(0, "cascadia_mono".to_owned());
+    ctx.set_fonts(fonts);
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
@@ -64,26 +145,58 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
         ThemeMode::Dark => egui::Visuals::dark(),
         ThemeMode::Light => egui::Visuals::light(),
     };
-    visuals.window_fill = p.card;
+    visuals.window_fill = Color32::from_rgba_unmultiplied(p.card.r(), p.card.g(), p.card.b(), 247);
     visuals.panel_fill = p.bg;
     visuals.faint_bg_color = p.card;
-    visuals.extreme_bg_color = match mode {
-        ThemeMode::Dark => Color32::from_rgb(13, 16, 22),
-        ThemeMode::Light => Color32::from_rgb(238, 241, 247),
-    };
+    visuals.extreme_bg_color = p.elevated;
+    visuals.code_bg_color = p.elevated;
     visuals.override_text_color = Some(p.text);
-    visuals.selection.bg_fill = p.accent_soft;
+    visuals.hyperlink_color = p.accent_soft;
+    visuals.warn_fg_color = p.review;
+    visuals.error_fg_color = p.caution;
+    visuals.selection.bg_fill = p.selection_bg;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
+
+    visuals.widgets.noninteractive.bg_fill = p.card;
+    visuals.widgets.noninteractive.weak_bg_fill = p.card;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
+    visuals.widgets.noninteractive.rounding = Rounding::same(6.0);
+
+    visuals.widgets.inactive.bg_fill = p.elevated;
+    visuals.widgets.inactive.weak_bg_fill = p.elevated;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
     visuals.widgets.inactive.rounding = Rounding::same(6.0);
+
+    visuals.widgets.hovered.bg_fill = p.selection_bg;
+    visuals.widgets.hovered.weak_bg_fill = p.selection_bg;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent_soft);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
     visuals.widgets.hovered.rounding = Rounding::same(6.0);
+
+    visuals.widgets.active.bg_fill = p.selection_bg;
+    visuals.widgets.active.weak_bg_fill = p.selection_bg;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, p.accent);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
     visuals.widgets.active.rounding = Rounding::same(6.0);
+
+    visuals.widgets.open.bg_fill = p.elevated;
+    visuals.widgets.open.weak_bg_fill = p.elevated;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, p.text_strong);
+    visuals.widgets.open.rounding = Rounding::same(6.0);
+
     visuals.window_rounding = Rounding::same(10.0);
     visuals.window_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.window_shadow.color = Color32::from_rgba_unmultiplied(0x18, 0x17, 0x16, 130);
+    visuals.popup_shadow.color = Color32::from_rgba_unmultiplied(0x18, 0x17, 0x16, 130);
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = Vec2::new(8.0, 6.0);
-    style.spacing.button_padding = Vec2::new(10.0, 5.0);
+    style.spacing.item_spacing = Vec2::new(10.0, 8.0);
+    style.spacing.button_padding = Vec2::new(12.0, 6.0);
+    style.spacing.window_margin = Margin::same(16.0);
     ctx.set_style(style);
 }
 
@@ -92,7 +205,7 @@ pub fn card_frame(p: &Palette) -> Frame {
         .fill(p.card)
         .stroke(Stroke::new(1.0_f32, p.border))
         .rounding(Rounding::same(10.0))
-        .inner_margin(Margin::same(14.0))
+        .inner_margin(Margin::same(16.0))
 }
 
 pub fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
@@ -232,6 +345,86 @@ pub fn draw_nav_icon(painter: &Painter, c: Pos2, tab: Tab, color: Color32) {
                 let dir = Vec2::new(rad.cos(), rad.sin());
                 painter.line_segment([c + dir * 5.0, c + dir * 7.2], stroke);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn test_claude_code_dark_palette_hex_values() {
+        let p = Palette::for_mode(ThemeMode::Dark);
+        assert_eq!(p.bg, Color32::from_rgb(0x18, 0x17, 0x16));
+        assert_eq!(p.sidebar, Color32::from_rgb(0x26, 0x24, 0x21));
+        assert_eq!(p.card, Color32::from_rgb(0x26, 0x24, 0x21));
+        assert_eq!(p.elevated, Color32::from_rgb(0x33, 0x30, 0x2c));
+        assert_eq!(p.border, Color32::from_rgb(0x59, 0x54, 0x4c));
+        assert_eq!(p.text, Color32::from_rgb(0xed, 0xea, 0xe3));
+        assert_eq!(p.text_strong, Color32::from_rgb(0xf6, 0xf4, 0xef));
+        assert_eq!(p.muted, Color32::from_rgb(0x9e, 0x98, 0x8c));
+        assert_eq!(p.subtle, Color32::from_rgb(0x7c, 0x76, 0x6b));
+        assert_eq!(p.accent, Color32::from_rgb(0xd9, 0x77, 0x57));
+        assert_eq!(p.accent_soft, Color32::from_rgb(0xe8, 0x9a, 0x7e));
+        assert_eq!(p.selection_bg, Color32::from_rgb(0x44, 0x32, 0x2a));
+        assert_eq!(p.highlight_bg, Color32::from_rgb(0xb1, 0xad, 0xa1));
+        assert_eq!(p.highlight_fg, Color32::from_rgb(0x18, 0x17, 0x16));
+        assert_eq!(p.caution, Color32::from_rgb(0xe0, 0x7a, 0x5f));
+        assert_eq!(p.safe, Color32::from_rgb(0x8e, 0xb8, 0x8a));
+        assert_eq!(p.review, Color32::from_rgb(0xe2, 0xb8, 0x72));
+        assert_eq!(p.info, Color32::from_rgb(0x84, 0xa9, 0xc9));
+        assert_eq!(p.teal, Color32::from_rgb(0x7e, 0xb5, 0xad));
+        assert_eq!(p.plum, Color32::from_rgb(0xc2, 0x94, 0xb4));
+    }
+
+    #[test]
+    fn test_claude_code_dark_no_pure_black_or_white() {
+        let p = Palette::for_mode(ThemeMode::Dark);
+        let all_colors = [
+            p.bg,
+            p.sidebar,
+            p.card,
+            p.elevated,
+            p.border,
+            p.text,
+            p.text_strong,
+            p.muted,
+            p.subtle,
+            p.accent,
+            p.accent_soft,
+            p.on_accent,
+            p.selection_bg,
+            p.highlight_bg,
+            p.highlight_fg,
+            p.safe,
+            p.safe_bg,
+            p.review,
+            p.review_bg,
+            p.caution,
+            p.caution_bg,
+            p.info,
+            p.teal,
+            p.plum,
+        ];
+        for c in all_colors {
+            assert_ne!(c, Color32::BLACK);
+            assert_ne!(c, Color32::WHITE);
+        }
+    }
+
+    #[test]
+    fn test_chart_colors_distinct_and_warm() {
+        let p = Palette::for_mode(ThemeMode::Dark);
+        let colors = p.chart_colors();
+        assert_eq!(colors.len(), 9);
+        let unique: HashSet<(u8, u8, u8)> = colors.iter().map(|c| (c.r(), c.g(), c.b())).collect();
+        assert_eq!(unique.len(), 9);
+        for c in colors {
+            assert_ne!(c, Color32::BLACK);
+            assert_ne!(c, Color32::WHITE);
         }
     }
 }

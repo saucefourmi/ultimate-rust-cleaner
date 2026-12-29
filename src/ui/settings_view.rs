@@ -13,7 +13,8 @@ pub fn show_settings(ui: &mut egui::Ui, palette: &Palette, config: &mut AppConfi
                 ui.label(
                     egui::RichText::new("Dossiers à ne jamais toucher")
                         .size(16.0)
-                        .strong(),
+                        .strong()
+                        .color(palette.text_strong),
                 );
                 pill(ui, "Protection active", palette.safe, palette.safe_bg);
             });
@@ -64,14 +65,11 @@ pub fn show_settings(ui: &mut egui::Ui, palette: &Palette, config: &mut AppConfi
                 ui.label(
                     egui::RichText::new("Rappel de nettoyage programmé")
                         .size(16.0)
-                        .strong(),
+                        .strong()
+                        .color(palette.text_strong),
                 );
-                pill(
-                    ui,
-                    "Aucune suppression automatique",
-                    palette.accent,
-                    palette.accent_soft,
-                );
+                let (fg, bg) = palette.accent_pill();
+                pill(ui, "Aucune suppression automatique", fg, bg);
             });
             ui.label(
                 egui::RichText::new(
@@ -142,7 +140,8 @@ pub fn show_settings(ui: &mut egui::Ui, palette: &Palette, config: &mut AppConfi
                         config.action_history.len()
                     ))
                     .size(16.0)
-                    .strong(),
+                    .strong()
+                    .color(palette.text_strong),
                 );
                 if !config.action_history.is_empty()
                     && ui.button("Effacer l'historique").clicked()
@@ -166,7 +165,8 @@ pub fn show_settings(ui: &mut egui::Ui, palette: &Palette, config: &mut AppConfi
                         for entry in &config.action_history {
                             ui.horizontal_wrapped(|ui| {
                                 ui.monospace(&entry.timestamp);
-                                pill(ui, &entry.action, palette.accent, palette.accent_soft);
+                                let (fg, bg) = palette.accent_pill();
+                                pill(ui, &entry.action, fg, bg);
                                 ui.label(format!(
                                     "{} élément(s) · {}",
                                     entry.processed_count,

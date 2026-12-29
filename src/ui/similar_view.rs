@@ -42,14 +42,15 @@ pub fn show_similar_photos(
 
     let selected_count = items.iter().filter(|i| i.checked).count();
     let selected_bytes: u64 = items.iter().filter(|i| i.checked).map(|i| i.size).sum();
+    let (fg, bg) = palette.accent_pill();
     pill(
         ui,
         &format!(
             "Sélection : {selected_count} photo(s) — {}",
             human_size(selected_bytes)
         ),
-        palette.accent,
-        palette.accent_soft,
+        fg,
+        bg,
     );
     ui.add_space(6.0);
 
@@ -86,7 +87,8 @@ pub fn show_similar_photos(
                         ui.label(
                             egui::RichText::new(format!("Groupe {gid} — {total_in_group} photos"))
                                 .strong()
-                                .size(14.5),
+                                .size(14.5)
+                                .color(palette.text_strong),
                         );
                         ui.label(
                             egui::RichText::new(
@@ -143,7 +145,7 @@ pub fn show_similar_photos(
                                         ui.painter().rect_filled(
                                             img_rect,
                                             Rounding::same(5.0),
-                                            palette.card,
+                                            palette.elevated,
                                         );
                                         match state.thumbnails.get(&item.path) {
                                             Some(Some(tex)) => {
