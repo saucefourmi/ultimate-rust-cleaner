@@ -1,6 +1,8 @@
 use eframe::egui::{self, Rounding, Stroke, Vec2};
 
-use crate::models::{DashboardSummary, HistoryEntry, ReminderStatus, Tab, human_size, tab_meta};
+use crate::models::{
+    DashboardSummary, HistoryEntry, ReminderStatus, RiskLevel, Tab, human_size, tab_meta,
+};
 use crate::ui::theme::{Palette, card_frame, risk_badge};
 
 pub enum DashboardAction {
@@ -48,6 +50,60 @@ pub fn show(
                     action = Some(DashboardAction::AnalyzeNow);
                 }
             });
+        });
+
+        ui.add_space(12.0);
+
+        card_frame(palette).show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Guide rapide : comment choisir sans risque ?")
+                    .size(15.0)
+                    .strong()
+                    .color(palette.text_strong),
+            );
+            ui.add_space(6.0);
+            ui.columns(3, |cols| {
+                cols[0].horizontal(|ui| {
+                    risk_badge(ui, RiskLevel::Safe, palette);
+                });
+                cols[0].label(
+                    egui::RichText::new(
+                        "Caches, temporaires, copies exactes : sans danger.",
+                    )
+                    .size(12.5)
+                    .color(palette.muted),
+                );
+
+                cols[1].horizontal(|ui| {
+                    risk_badge(ui, RiskLevel::Review, palette);
+                });
+                cols[1].label(
+                    egui::RichText::new(
+                        "Photos, vidéos, gros fichiers, installateurs : vérifiez avant de cocher.",
+                    )
+                    .size(12.5)
+                    .color(palette.muted),
+                );
+
+                cols[2].horizontal(|ui| {
+                    risk_badge(ui, RiskLevel::Caution, palette);
+                });
+                cols[2].label(
+                    egui::RichText::new(
+                        "Fichiers système, dossiers entiers, ≥ 4 Go hors corbeille ou destructeur.",
+                    )
+                    .size(12.5)
+                    .color(palette.muted),
+                );
+            });
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new(
+                    "Par où commencer ? 1. Cliquez sur « Analyser maintenant » (ne supprime rien) · 2. Commencez par « Nettoyage » (Facile · Sûr) · 3. Tout part d'abord à la Corbeille Windows.",
+                )
+                .size(12.5)
+                .color(palette.text),
+            );
         });
 
         ui.add_space(12.0);

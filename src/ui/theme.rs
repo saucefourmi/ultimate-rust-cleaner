@@ -208,23 +208,41 @@ pub fn card_frame(p: &Palette) -> Frame {
         .inner_margin(Margin::same(16.0))
 }
 
-pub fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
+pub fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
     Frame::none()
         .fill(bg)
         .rounding(Rounding::same(10.0))
         .inner_margin(Margin::symmetric(8.0, 2.0))
         .show(ui, |ui| {
             ui.label(egui::RichText::new(text).size(11.5).strong().color(fg));
-        });
+        })
+        .response
 }
 
-pub fn risk_badge(ui: &mut egui::Ui, risk: RiskLevel, p: &Palette) {
+pub fn risk_color(risk: RiskLevel, p: &Palette) -> Color32 {
+    match risk {
+        RiskLevel::Safe => p.safe,
+        RiskLevel::Review => p.review,
+        RiskLevel::Caution => p.caution,
+    }
+}
+
+pub fn risk_badge(ui: &mut egui::Ui, risk: RiskLevel, p: &Palette) -> egui::Response {
+    risk_badge_with_tip(ui, risk, risk.explanation(), p)
+}
+
+pub fn risk_badge_with_tip(
+    ui: &mut egui::Ui,
+    risk: RiskLevel,
+    tip: &str,
+    p: &Palette,
+) -> egui::Response {
     let (fg, bg) = match risk {
         RiskLevel::Safe => (p.safe, p.safe_bg),
         RiskLevel::Review => (p.review, p.review_bg),
         RiskLevel::Caution => (p.caution, p.caution_bg),
     };
-    pill(ui, risk.label(), fg, bg);
+    pill(ui, risk.label(), fg, bg).on_hover_text(tip)
 }
 
 pub fn draw_nav_icon(painter: &Painter, c: Pos2, tab: Tab, color: Color32) {

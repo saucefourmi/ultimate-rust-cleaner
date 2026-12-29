@@ -30,9 +30,59 @@ pub enum RiskLevel {
 impl RiskLevel {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Safe => "Sûr",
-            Self::Review => "À vérifier",
-            Self::Caution => "Prudence",
+            Self::Safe => "Facile · Sûr",
+            Self::Review => "Moyen · À vérifier",
+            Self::Caution => "Dangereux",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Safe => "Facile",
+            Self::Review => "Moyen",
+            Self::Caution => "Dangereux",
+        }
+    }
+
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::Safe => {
+                "Sans danger : fichiers temporaires, caches, liens cassés ou copies exactes déjà conservées ailleurs."
+            }
+            Self::Review => {
+                "À vérifier avant de supprimer : fichiers personnels, installateurs, photos similaires ou dossiers de projets."
+            }
+            Self::Caution => {
+                "Prudence maximale : fichiers système ou programmes, dossiers entiers, éléments ≥ 4 Go hors corbeille ou destruction définitive."
+            }
+        }
+    }
+
+    pub fn sort_rank(self) -> u8 {
+        match self {
+            Self::Safe => 0,
+            Self::Review => 1,
+            Self::Caution => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum RiskFilter {
+    #[default]
+    All,
+    Safe,
+    Review,
+    Caution,
+}
+
+impl RiskFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "Tous niveaux",
+            Self::Safe => "Facile · Sûr",
+            Self::Review => "Moyen · À vérifier",
+            Self::Caution => "Dangereux",
         }
     }
 }
@@ -42,6 +92,8 @@ pub struct TabMeta {
     pub label: &'static str,
     pub description: &'static str,
     pub risk: RiskLevel,
+    pub section: &'static str,
+    pub beginner_tip: &'static str,
 }
 
 pub const TABS: [TabMeta; 13] = [
@@ -50,78 +102,104 @@ pub const TABS: [TabMeta; 13] = [
         label: "Tableau de bord",
         description: "Vue d'ensemble de vos disques, de l'espace récupérable et de vos dernières actions.",
         risk: RiskLevel::Safe,
+        section: "Démarrer",
+        beginner_tip: "Commencez par cliquer sur « Analyser maintenant » (rien n'est supprimé), puis allez dans « Nettoyage ».",
     },
     TabMeta {
         tab: Tab::Clean,
         label: "Nettoyage",
         description: "Supprime les fichiers temporaires de plus de 24 h et les caches courants (fermez vos navigateurs avant).",
         risk: RiskLevel::Safe,
-    },
-    TabMeta {
-        tab: Tab::Duplicates,
-        label: "Doublons",
-        description: "Trouve les fichiers strictement identiques et conserve toujours au moins un exemplaire par groupe.",
-        risk: RiskLevel::Review,
-    },
-    TabMeta {
-        tab: Tab::SimilarPhotos,
-        label: "Photos similaires",
-        description: "Repère en local les photos visuellement proches et permet de les comparer côte à côte.",
-        risk: RiskLevel::Review,
-    },
-    TabMeta {
-        tab: Tab::Big,
-        label: "Gros fichiers",
-        description: "Repère les fichiers dépassant la taille minimale choisie pour faire de la place rapidement.",
-        risk: RiskLevel::Review,
-    },
-    TabMeta {
-        tab: Tab::Old,
-        label: "Fichiers oubliés",
-        description: "Liste les fichiers non modifiés depuis longtemps afin de décider quoi archiver ou supprimer.",
-        risk: RiskLevel::Review,
-    },
-    TabMeta {
-        tab: Tab::Empty,
-        label: "Éléments vides",
-        description: "Détecte les fichiers vides, dossiers vides et liens symboliques cassés.",
-        risk: RiskLevel::Review,
-    },
-    TabMeta {
-        tab: Tab::Dev,
-        label: "Développement",
-        description: "Repère les dossiers régénérables (node_modules, target, venv, __pycache__) liés à un projet.",
-        risk: RiskLevel::Review,
-    },
-    TabMeta {
-        tab: Tab::Disk,
-        label: "Analyse du disque",
-        description: "Calcule la taille de chaque dossier et fichier du répertoire sélectionné.",
-        risk: RiskLevel::Safe,
+        section: "Facile · Sûr",
+        beginner_tip: "Idéal pour débuter : fermez vos navigateurs (Chrome, Edge, Firefox), lancez l'analyse et laissez les choix sûrs cochés.",
     },
     TabMeta {
         tab: Tab::Organize,
         label: "Rangement",
         description: "Classe les fichiers d'un dossier dans des sous-dossiers par catégorie, avec annulation possible.",
         risk: RiskLevel::Safe,
+        section: "Facile · Sûr",
+        beginner_tip: "Ne supprime aucun fichier : simulez d'abord le classement, et annulez en un clic si le résultat ne vous plaît pas.",
+    },
+    TabMeta {
+        tab: Tab::Disk,
+        label: "Analyse du disque",
+        description: "Calcule la taille de chaque dossier et fichier du répertoire sélectionné.",
+        risk: RiskLevel::Safe,
+        section: "Facile · Sûr",
+        beginner_tip: "Pour voir ce qui prend de la place : cliquez sur « Ouvrir » sur un gros dossier au lieu de supprimer le dossier entier.",
     },
     TabMeta {
         tab: Tab::Startup,
         label: "Démarrage",
         description: "Affiche les programmes lancés au démarrage en lecture seule (aucune modification du registre).",
         risk: RiskLevel::Safe,
+        section: "Facile · Sûr",
+        beginner_tip: "Consultation seule : impossible de supprimer ou casser quoi que ce soit dans cet onglet.",
+    },
+    TabMeta {
+        tab: Tab::Duplicates,
+        label: "Doublons",
+        description: "Trouve les fichiers strictement identiques et conserve toujours au moins un exemplaire par groupe.",
+        risk: RiskLevel::Review,
+        section: "Moyen · À vérifier",
+        beginner_tip: "Seules les copies exactes sont cochées : au moins un exemplaire original reste toujours protégé.",
+    },
+    TabMeta {
+        tab: Tab::SimilarPhotos,
+        label: "Photos similaires",
+        description: "Repère en local les photos visuellement proches et permet de les comparer côte à côte.",
+        risk: RiskLevel::Review,
+        section: "Moyen · À vérifier",
+        beginner_tip: "Comparez les photos côte à côte avant de supprimer : la meilleure résolution est conservée par défaut.",
+    },
+    TabMeta {
+        tab: Tab::Big,
+        label: "Gros fichiers",
+        description: "Repère les fichiers dépassant la taille minimale choisie pour faire de la place rapidement.",
+        risk: RiskLevel::Review,
+        section: "Moyen · À vérifier",
+        beginner_tip: "Rien n'est coché automatiquement. Vérifiez chaque fichier avant de le cocher (au-delà de 4 Go, pas de corbeille).",
+    },
+    TabMeta {
+        tab: Tab::Old,
+        label: "Fichiers oubliés",
+        description: "Liste les fichiers non modifiés depuis longtemps afin de décider quoi archiver ou supprimer.",
+        risk: RiskLevel::Review,
+        section: "Moyen · À vérifier",
+        beginner_tip: "Pratique pour repérer d'anciennes vidéos ou installateurs oubliés. En cas de doute, ne cochez pas.",
+    },
+    TabMeta {
+        tab: Tab::Empty,
+        label: "Éléments vides",
+        description: "Détecte les fichiers vides, dossiers vides et liens symboliques cassés.",
+        risk: RiskLevel::Review,
+        section: "Moyen · À vérifier",
+        beginner_tip: "Les liens cassés sont sans danger. Pour les dossiers vides, vérifiez qu'aucun programme ne s'en sert.",
+    },
+    TabMeta {
+        tab: Tab::Dev,
+        label: "Développement",
+        description: "Repère les dossiers régénérables (node_modules, target, venv, __pycache__) liés à un projet.",
+        risk: RiskLevel::Review,
+        section: "Moyen · À vérifier",
+        beginner_tip: "Réservé aux projets de programmation (node_modules, target, venv…). Ignorez cet onglet si vous ne développez pas.",
     },
     TabMeta {
         tab: Tab::Shred,
         label: "Destructeur",
         description: "Écrase puis supprime définitivement les fichiers choisis (irréversible, non garanti sur SSD).",
         risk: RiskLevel::Caution,
+        section: "Dangereux",
+        beginner_tip: "Zone avancée et irréversible : réservée aux fichiers confidentiels. Pour un nettoyage normal, préférez « Nettoyage ».",
     },
     TabMeta {
         tab: Tab::Settings,
         label: "Paramètres & Historique",
         description: "Gérez vos dossiers protégés, les rappels de nettoyage (sans suppression automatique) et l'historique.",
         risk: RiskLevel::Safe,
+        section: "Réglages",
+        beginner_tip: "Ajoutez ici vos dossiers précieux (ex. Photos, Travail) pour bloquer définitivement toute suppression dedans.",
     },
 ];
 
@@ -132,6 +210,7 @@ pub fn tab_meta(tab: Tab) -> &'static TabMeta {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortField {
     Size,
+    Risk,
     Name,
     Info,
     Modified,
@@ -141,6 +220,7 @@ impl SortField {
     pub fn label(self) -> &'static str {
         match self {
             Self::Size => "Taille",
+            Self::Risk => "Risque",
             Self::Name => "Nom",
             Self::Info => "Information",
             Self::Modified => "Date",

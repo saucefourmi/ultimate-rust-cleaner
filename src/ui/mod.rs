@@ -22,17 +22,20 @@ use crate::config::{
 };
 use crate::models::{
     ActionKind, AppConfig, DashboardSummary, HistoryEntry, Item, LARGE_TRASH_THRESHOLD_BYTES,
-    ReminderStatus, ScanOptions, SkippedEntry, TABS, Tab, ThemeMode, WorkerMsg, human_size,
-    now_timestamp_string, now_unix_secs, tab_meta,
+    ReminderStatus, RiskFilter, RiskLevel, ScanOptions, SkippedEntry, TABS, Tab, ThemeMode,
+    WorkerMsg, human_size, now_timestamp_string, now_unix_secs, tab_meta,
 };
 use crate::organize::undo_organize_batch;
+use crate::safety::assess_item_risk;
 use crate::scanners::{scan, scan_dashboard_summary};
 use crate::ui::dashboard::DashboardAction;
 use crate::ui::organize_view::{OrganizeAction, OrganizeParams, OrganizeViewState, show_organize};
 use crate::ui::results::{ResultsViewState, show_results, show_skipped_panel};
 use crate::ui::similar_view::{SimilarViewState, show_similar_photos};
 pub use crate::ui::theme::configure_fonts;
-use crate::ui::theme::{Palette, apply_theme, draw_nav_icon, pill, risk_badge};
+use crate::ui::theme::{
+    Palette, apply_theme, draw_nav_icon, pill, risk_badge_with_tip, risk_color,
+};
 
 pub struct CleanerApp {
     config: AppConfig,
@@ -311,6 +314,7 @@ impl CleanerApp {
             self.similar_view.clear_cache();
             self.results_view.search.clear();
             self.results_view.filter = crate::models::FilterMode::All;
+            self.results_view.risk_filter = RiskFilter::All;
             self.status = "Prêt.".into();
         }
     }
@@ -349,7 +353,27 @@ impl CleanerApp {
 
                 ui.add_enabled_ui(enabled, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
+                        let mut last_section = "";
                         for meta in &TABS {
+                            if meta.section != last_section {
+                                if !last_section.is_empty() {
+                                    ui.add_space(6.0);
+                                }
+                                let section_color = match meta.section {
+                                    "Facile · Sûr" => palette.safe,
+                                    "Moyen · À vérifier" => palette.review,
+                                    "Dangereux" => palette.caution,
+                                    _ => palette.subtle,
+                                };
+                                ui.label(
+                                    egui::RichText::new(meta.section.to_uppercase())
+                                        .size(10.5)
+                                        .strong()
+                                        .color(section_color),
+                                );
+                                ui.add_space(2.0);
+                                last_section = meta.section;
+                            }
                             let selected = self.tab == meta.tab;
                             let (rect, resp) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), 30.0),
@@ -402,8 +426,21 @@ impl CleanerApp {
                                     4.0,
                                     palette.review,
                                 );
+                            } else if !matches!(meta.tab, Tab::Dashboard | Tab::Settings) {
+                                ui.painter().circle_filled(
+                                    egui::Pos2::new(rect.right() - 10.0, rect.center().y),
+                                    3.5,
+                                    risk_color(meta.risk, palette),
+                                );
                             }
-                            if resp.clicked() {
+                            let clicked = resp
+                                .on_hover_text(format!(
+                                    "{} — {}",
+                                    meta.risk.label(),
+                                    meta.beginner_tip
+                                ))
+                                .clicked();
+                            if clicked {
                                 self.switch_tab(meta.tab);
                             }
                             ui.add_space(2.0);
@@ -552,6 +589,32 @@ impl CleanerApp {
                     {
                         self.items.iter_mut().for_each(|i| i.checked = true);
                     }
+                    if !matches!(
+                        tab,
+                        Tab::Startup | Tab::Organize | Tab::Shred | Tab::SimilarPhotos
+                    ) {
+                        let safe_count = self
+                            .items
+                            .iter()
+                            .filter(|i| assess_item_risk(tab, i).level == RiskLevel::Safe)
+                            .count();
+                        if ui
+                            .add_enabled(
+                                safe_count > 0,
+                                egui::Button::new(format!(
+                                    "Cocher uniquement les faciles ({safe_count})"
+                                )),
+                            )
+                            .on_hover_text(
+                                "Coche uniquement les éléments classés « Facile · Sûr » et décoche tous les éléments « Moyen » et « Dangereux ».",
+                            )
+                            .clicked()
+                        {
+                            for item in &mut self.items {
+                                item.checked = assess_item_risk(tab, item).level == RiskLevel::Safe;
+                            }
+                        }
+                    }
                     let (label, action) = match tab {
                         Tab::Organize => ("Ranger la sélection", ActionKind::Organize),
                         Tab::Shred => ("Détruire définitivement", ActionKind::Shred),
@@ -599,6 +662,14 @@ impl CleanerApp {
         let size: u64 = target_items.iter().map(|i| i.size).sum();
         let large_count = large_items.len();
         let large_size: u64 = large_items.iter().map(|i| i.size).sum();
+        let danger_count = if matches!(action, ActionKind::EmptyBin | ActionKind::Organize) {
+            0
+        } else {
+            target_items
+                .iter()
+                .filter(|i| assess_item_risk(self.tab, i).level == RiskLevel::Caution)
+                .count()
+        };
         let preview_lines: Vec<String> = target_items
             .iter()
             .take(100)
@@ -613,18 +684,24 @@ impl CleanerApp {
                     let name = item.path.file_name().unwrap_or_default().to_string_lossy();
                     format!("• {name} → {rel}")
                 } else if has_large_in_trash {
+                    let risk_tag = assess_item_risk(self.tab, item).level.short_label();
                     let tag = if item.size >= LARGE_TRASH_THRESHOLD_BYTES {
                         "[Définitif]"
                     } else {
                         "[Corbeille]"
                     };
                     format!(
-                        "• {tag} {} ({})",
+                        "• [{risk_tag}] {tag} {} ({})",
                         item.path.display(),
                         human_size(item.size)
                     )
                 } else {
-                    format!("• {} ({})", item.path.display(), human_size(item.size))
+                    let risk_tag = assess_item_risk(self.tab, item).level.short_label();
+                    format!(
+                        "• [{risk_tag}] {} ({})",
+                        item.path.display(),
+                        human_size(item.size)
+                    )
                 }
             })
             .collect();
@@ -684,6 +761,17 @@ impl CleanerApp {
                         palette.safe,
                         palette.safe_bg,
                     );
+                    if danger_count > 0 {
+                        ui.add_space(4.0);
+                        pill(
+                            ui,
+                            &format!(
+                                "{danger_count} élément(s) classé(s) « Dangereux » sont dans votre sélection — vérifiez bien la liste ci-dessous."
+                            ),
+                            palette.caution,
+                            palette.caution_bg,
+                        );
+                    }
                 } else if action.is_irreversible() {
                     pill(
                         ui,
@@ -922,9 +1010,30 @@ impl eframe::App for CleanerApp {
                             .strong()
                             .color(palette.text_strong),
                     );
-                    risk_badge(ui, meta.risk, &palette);
+                    risk_badge_with_tip(ui, meta.risk, meta.risk.explanation(), &palette);
                 });
                 ui.label(egui::RichText::new(meta.description).color(palette.muted));
+                ui.add_space(4.0);
+                let (tip_bg, tip_border) = if self.tab == Tab::Shred {
+                    (palette.caution_bg, palette.caution)
+                } else {
+                    (palette.card, palette.border)
+                };
+                egui::Frame::none()
+                    .fill(tip_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, tip_border))
+                    .rounding(Rounding::same(8.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Conseil débutant : {}",
+                                meta.beginner_tip
+                            ))
+                            .size(12.5)
+                            .color(palette.text),
+                        );
+                    });
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(4.0);

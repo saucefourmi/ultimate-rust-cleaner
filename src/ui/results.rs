@@ -5,14 +5,16 @@ use eframe::egui;
 
 use crate::actions::open_in_file_manager;
 use crate::models::{
-    FilterMode, Item, LARGE_TRASH_THRESHOLD_BYTES, SkippedEntry, SortField, Tab, format_unix_ts,
-    human_size,
+    FilterMode, Item, LARGE_TRASH_THRESHOLD_BYTES, RiskFilter, RiskLevel, SkippedEntry, SortField,
+    Tab, format_unix_ts, human_size,
 };
-use crate::ui::theme::{Palette, pill};
+use crate::safety::assess_item_risk;
+use crate::ui::theme::{Palette, pill, risk_badge_with_tip};
 
 pub struct ResultsViewState {
     pub search: String,
     pub filter: FilterMode,
+    pub risk_filter: RiskFilter,
     pub sort_field: SortField,
     pub sort_desc: bool,
 }
@@ -22,6 +24,7 @@ impl Default for ResultsViewState {
         Self {
             search: String::new(),
             filter: FilterMode::All,
+            risk_filter: RiskFilter::All,
             sort_field: SortField::Size,
             sort_desc: true,
         }
@@ -68,6 +71,7 @@ pub fn show_results(
             .show_ui(ui, |ui| {
                 for field in [
                     SortField::Size,
+                    SortField::Risk,
                     SortField::Name,
                     SortField::Info,
                     SortField::Modified,
@@ -85,6 +89,18 @@ pub fn show_results(
         }
     });
 
+    let risks: Vec<_> = items.iter().map(|i| assess_item_risk(tab, i)).collect();
+    let mut safe_count = 0usize;
+    let mut review_count = 0usize;
+    let mut caution_count = 0usize;
+    for r in &risks {
+        match r.level {
+            RiskLevel::Safe => safe_count += 1,
+            RiskLevel::Review => review_count += 1,
+            RiskLevel::Caution => caution_count += 1,
+        }
+    }
+
     let query = view.search.trim().to_lowercase();
     let mut visible_indices: Vec<usize> = items
         .iter()
@@ -93,6 +109,17 @@ pub fn show_results(
             FilterMode::All => true,
             FilterMode::Checked => item.checked,
             FilterMode::Unchecked => !item.checked,
+        })
+        .filter(|(idx, _)| {
+            if tab == Tab::Startup {
+                return true;
+            }
+            match view.risk_filter {
+                RiskFilter::All => true,
+                RiskFilter::Safe => risks[*idx].level == RiskLevel::Safe,
+                RiskFilter::Review => risks[*idx].level == RiskLevel::Review,
+                RiskFilter::Caution => risks[*idx].level == RiskLevel::Caution,
+            }
         })
         .filter(|(_, item)| {
             if query.is_empty() {
@@ -125,6 +152,43 @@ pub fn show_results(
                 palette.highlight_bg,
             );
         }
+        if tab != Tab::Startup && !items.is_empty() {
+            ui.separator();
+            ui.label(egui::RichText::new("Risque :").color(palette.muted));
+            let risk_buttons = [
+                (
+                    RiskFilter::All,
+                    format!("{} ({})", RiskFilter::All.label(), items.len()),
+                    palette.text,
+                ),
+                (
+                    RiskFilter::Safe,
+                    format!("{} ({safe_count})", RiskFilter::Safe.label()),
+                    palette.safe,
+                ),
+                (
+                    RiskFilter::Review,
+                    format!("{} ({review_count})", RiskFilter::Review.label()),
+                    palette.review,
+                ),
+                (
+                    RiskFilter::Caution,
+                    format!("{} ({caution_count})", RiskFilter::Caution.label()),
+                    palette.caution,
+                ),
+            ];
+            for (rf, label, color) in risk_buttons {
+                let selected = view.risk_filter == rf;
+                let text = if selected {
+                    egui::RichText::new(label).strong().color(color)
+                } else {
+                    egui::RichText::new(label).color(color)
+                };
+                if ui.selectable_label(selected, text).clicked() {
+                    view.risk_filter = rf;
+                }
+            }
+        }
     });
 
     visible_indices.sort_by(|&a, &b| {
@@ -132,6 +196,11 @@ pub fn show_results(
         let ib = &items[b];
         let ord = match view.sort_field {
             SortField::Size => ia.size.cmp(&ib.size),
+            SortField::Risk => risks[a]
+                .level
+                .sort_rank()
+                .cmp(&risks[b].level.sort_rank())
+                .then_with(|| ia.size.cmp(&ib.size)),
             SortField::Name => ia
                 .path
                 .file_name()
@@ -185,6 +254,7 @@ pub fn show_results(
         .show_rows(ui, row_height, visible_indices.len(), |ui, range| {
             for pos in range {
                 let idx = visible_indices[pos];
+                let risk = risks[idx];
                 let item = &mut items[idx];
                 ui.horizontal(|ui| {
                     if tab != Tab::Startup {
@@ -203,6 +273,7 @@ pub fn show_results(
                             );
                         }
                         ui.monospace(format!("{:>10}", human_size(item.size)));
+                        risk_badge_with_tip(ui, risk.level, risk.reason, palette);
                     }
 
                     let (fg, bg) = if item.info.contains("à garder") {
@@ -212,20 +283,18 @@ pub fn show_results(
                     } else {
                         (palette.text, palette.elevated)
                     };
-                    pill(ui, &item.info, fg, bg);
+                    pill(ui, &item.info, fg, bg).on_hover_text(risk.reason);
 
                     if item.size >= LARGE_TRASH_THRESHOLD_BYTES
                         && !matches!(tab, Tab::Startup | Tab::Organize | Tab::Disk)
                     {
-                        let badge_resp = ui.horizontal(|ui| {
-                            pill(
-                                ui,
-                                "≥ 4 Go · hors corbeille",
-                                palette.review,
-                                palette.review_bg,
-                            );
-                        });
-                        badge_resp.response.on_hover_text(
+                        pill(
+                            ui,
+                            "≥ 4 Go · hors corbeille",
+                            palette.caution,
+                            palette.caution_bg,
+                        )
+                        .on_hover_text(
                             "Trop volumineux pour la corbeille Windows : une confirmation explicite de suppression définitive sera demandée.",
                         );
                     }
@@ -242,17 +311,24 @@ pub fn show_results(
                         match open_in_file_manager(&item.path) {
                             Ok(()) => *status_feedback = None,
                             Err(err) => {
-                                *status_feedback =
-                                    Some(format!("Ouverture impossible : {err}"));
+                                *status_feedback = Some(format!("Ouverture impossible : {err}"));
                             }
                         }
                     }
 
                     let full_path = item.path.display().to_string();
                     let label_resp = ui.add(egui::Label::new(full_path).extend());
-                    if let Some(ts) = item.modified_ts {
-                        label_resp.on_hover_text(format!("Modifié le {}", format_unix_ts(ts)));
-                    }
+                    let hover = if let Some(ts) = item.modified_ts {
+                        format!(
+                            "{} — {}\nModifié le {}",
+                            risk.level.label(),
+                            risk.reason,
+                            format_unix_ts(ts)
+                        )
+                    } else {
+                        format!("{} — {}", risk.level.label(), risk.reason)
+                    };
+                    label_resp.on_hover_text(hover);
                 });
             }
         });

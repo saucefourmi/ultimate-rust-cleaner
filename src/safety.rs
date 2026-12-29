@@ -2,7 +2,241 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::models::{Item, SkippedEntry};
+use crate::models::{Item, LARGE_TRASH_THRESHOLD_BYTES, RiskLevel, SkippedEntry, Tab};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ItemRisk {
+    pub level: RiskLevel,
+    pub reason: &'static str,
+}
+
+pub fn assess_item_risk(tab: Tab, item: &Item) -> ItemRisk {
+    if tab == Tab::Shred {
+        return ItemRisk {
+            level: RiskLevel::Caution,
+            reason: "Destruction définitive et irréversible (aucune récupération possible).",
+        };
+    }
+    if tab == Tab::Startup {
+        return ItemRisk {
+            level: RiskLevel::Safe,
+            reason: "Consultation uniquement : rien n'est supprimé ici.",
+        };
+    }
+    if tab == Tab::Organize {
+        return ItemRisk {
+            level: RiskLevel::Safe,
+            reason: "Simple déplacement vers un sous-dossier, annulable en un clic.",
+        };
+    }
+    if item.size >= LARGE_TRASH_THRESHOLD_BYTES {
+        return ItemRisk {
+            level: RiskLevel::Caution,
+            reason: "4 Go ou plus : ne passe pas par la corbeille Windows (suppression définitive après confirmation).",
+        };
+    }
+
+    match tab {
+        Tab::Clean => {
+            if item.info.contains("récente") {
+                ItemRisk {
+                    level: RiskLevel::Review,
+                    reason: "Dossier temporaire utilisé récemment : un programme ouvert s'en sert peut-être encore.",
+                }
+            } else if item.info == "Cache" {
+                ItemRisk {
+                    level: RiskLevel::Safe,
+                    reason: "Cache d'application ou de navigateur : recréé automatiquement au prochain lancement.",
+                }
+            } else {
+                ItemRisk {
+                    level: RiskLevel::Safe,
+                    reason: "Fichier temporaire inactif depuis plus de 24 h : sans danger à nettoyer.",
+                }
+            }
+        }
+        Tab::Duplicates => {
+            if item.info.contains("à garder") {
+                ItemRisk {
+                    level: RiskLevel::Caution,
+                    reason: "Exemplaire original recommandé à conserver (au moins une copie reste protégée).",
+                }
+            } else {
+                ItemRisk {
+                    level: RiskLevel::Safe,
+                    reason: "Copie strictement identique (contenu vérifié) : un autre exemplaire est conservé.",
+                }
+            }
+        }
+        Tab::SimilarPhotos => ItemRisk {
+            level: RiskLevel::Review,
+            reason: "Photo visuellement proche (pas forcément identique) : comparez les aperçus avant de supprimer.",
+        },
+        Tab::Empty => {
+            if item.info == "Lien cassé" {
+                return ItemRisk {
+                    level: RiskLevel::Safe,
+                    reason: "Raccourci cassé qui ne pointe plus vers aucun fichier : sans danger.",
+                };
+            }
+            let name = item
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if name.starts_with('.')
+                || name.contains("keep")
+                || name.contains("nomedia")
+                || name.contains("env")
+            {
+                ItemRisk {
+                    level: RiskLevel::Review,
+                    reason: "Élément vide pouvant servir de repère à un logiciel : vérifiez avant de supprimer.",
+                }
+            } else {
+                ItemRisk {
+                    level: RiskLevel::Safe,
+                    reason: "Élément vide (0 octet) : généralement inutile, vérifiez juste qu'un logiciel n'en a pas besoin.",
+                }
+            }
+        }
+        Tab::Dev => {
+            if item.info == "__pycache__" {
+                ItemRisk {
+                    level: RiskLevel::Safe,
+                    reason: "Cache Python : recréé automatiquement à la prochaine exécution.",
+                }
+            } else {
+                ItemRisk {
+                    level: RiskLevel::Review,
+                    reason: "Dépendances ou compilation de projet : régénérable, mais peut être long à reconstruire.",
+                }
+            }
+        }
+        Tab::Big | Tab::Old | Tab::Disk => {
+            if item.info == "Dossier" {
+                let name = item
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if [
+                    "temp",
+                    "tmp",
+                    "cache",
+                    "caches",
+                    "crashdumps",
+                    "__pycache__",
+                    "logs",
+                ]
+                .contains(&name.as_str())
+                {
+                    ItemRisk {
+                        level: RiskLevel::Safe,
+                        reason: "Dossier temporaire ou de cache : généralement sans danger.",
+                    }
+                } else {
+                    ItemRisk {
+                        level: RiskLevel::Caution,
+                        reason: "Dossier entier : cliquez sur « Ouvrir » pour vérifier son contenu au lieu de tout supprimer d'un coup.",
+                    }
+                }
+            } else {
+                let ext = item
+                    .path
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                let path_lower = item.path.to_string_lossy().to_lowercase();
+                let in_downloads_or_temp = path_lower.contains(r"\downloads\")
+                    || path_lower.contains("/downloads/")
+                    || path_lower.contains(r"\téléchargements\")
+                    || path_lower.contains("/téléchargements/")
+                    || path_lower.contains(r"\temp\")
+                    || path_lower.contains("/temp/");
+
+                match ext.as_str() {
+                    "dll" | "sys" | "drv" | "ocx" | "cpl" | "efi" | "inf" | "cat" => ItemRisk {
+                        level: RiskLevel::Caution,
+                        reason: "Fichier système ou composant de logiciel : le supprimer peut casser un programme.",
+                    },
+                    "db" | "sqlite" | "sqlite3" | "mdb" | "accdb" | "pst" | "ost" | "dat"
+                    | "kdbx" | "key" | "pem" | "p12" | "pfx" => ItemRisk {
+                        level: RiskLevel::Caution,
+                        reason: "Base de données, messagerie ou clé privée : risque élevé de perte de données.",
+                    },
+                    "vmdk" | "vdi" | "vhd" | "vhdx" | "qcow2" | "ova" | "ovf" => ItemRisk {
+                        level: RiskLevel::Caution,
+                        reason: "Image de machine virtuelle : peut contenir un système ou des données complètes.",
+                    },
+                    "reg" | "ini" | "cfg" | "conf" => ItemRisk {
+                        level: RiskLevel::Caution,
+                        reason: "Fichier de configuration : sa suppression peut réinitialiser un programme.",
+                    },
+                    "exe" | "msi" | "msix" | "dmg" | "deb" | "rpm" | "appimage" | "iso" => {
+                        if in_downloads_or_temp {
+                            ItemRisk {
+                                level: RiskLevel::Review,
+                                reason: "Installateur ou image disque dans vos Téléchargements : souvent inutile une fois installé.",
+                            }
+                        } else {
+                            ItemRisk {
+                                level: RiskLevel::Caution,
+                                reason: "Programme exécutable : le supprimer peut empêcher un logiciel de fonctionner.",
+                            }
+                        }
+                    }
+                    "tmp" | "temp" | "cache" | "chk" | "thumbs" => ItemRisk {
+                        level: RiskLevel::Safe,
+                        reason: "Fichier temporaire ou cache : généralement sans danger à supprimer.",
+                    },
+                    "log" | "dmp" => ItemRisk {
+                        level: RiskLevel::Safe,
+                        reason: "Journal ou rapport de plantage : inutile au fonctionnement normal des programmes.",
+                    },
+                    "crdownload" | "part" | "download" => ItemRisk {
+                        level: RiskLevel::Safe,
+                        reason: "Téléchargement incomplet ou interrompu : sans danger à supprimer.",
+                    },
+                    "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => ItemRisk {
+                        level: RiskLevel::Review,
+                        reason: "Vidéo : libère beaucoup d'espace, vérifiez que vous ne souhaitez plus la garder.",
+                    },
+                    "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "bmp" | "tif" | "tiff"
+                    | "raw" | "cr2" | "nef" | "psd" => ItemRisk {
+                        level: RiskLevel::Review,
+                        reason: "Image ou photo : vérifiez avant de l'envoyer à la corbeille.",
+                    },
+                    "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods"
+                    | "odp" | "txt" | "rtf" | "md" | "csv" => ItemRisk {
+                        level: RiskLevel::Review,
+                        reason: "Document personnel : vérifiez son contenu avant toute suppression.",
+                    },
+                    "zip" | "rar" | "7z" | "tar" | "gz" | "xz" => ItemRisk {
+                        level: RiskLevel::Review,
+                        reason: "Archive compressée : peut contenir des fichiers déjà extraits ou une sauvegarde.",
+                    },
+                    "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" => ItemRisk {
+                        level: RiskLevel::Review,
+                        reason: "Fichier audio ou musique : vérifiez si vous voulez le conserver.",
+                    },
+                    "bak" | "old" => ItemRisk {
+                        level: RiskLevel::Review,
+                        reason: "Ancienne copie de sauvegarde : vérifiez que vous n'en avez plus besoin.",
+                    },
+                    _ => ItemRisk {
+                        level: RiskLevel::Review,
+                        reason: "Fichier à vérifier : ouvrez son emplacement pour voir à quoi il sert avant de supprimer.",
+                    },
+                }
+            }
+        }
+        Tab::Dashboard | Tab::Settings | Tab::Startup | Tab::Organize | Tab::Shred => ItemRisk {
+            level: RiskLevel::Safe,
+            reason: "Aucun risque de suppression ici.",
+        },
+    }
+}
 
 fn strip_windows_verbatim(raw: &str) -> String {
     if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
@@ -327,5 +561,174 @@ mod tests {
         let (allowed, skipped) = enforce_group_survivor(vec![b], &totals);
         assert_eq!(allowed.len(), 1);
         assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn test_assess_item_risk_clean_and_large_override() {
+        let old_temp = Item::new(PathBuf::from(r"C:\Temp\old.tmp"), 1024, "Temporaire", true);
+        assert_eq!(
+            assess_item_risk(Tab::Clean, &old_temp).level,
+            RiskLevel::Safe
+        );
+
+        let cache = Item::new(PathBuf::from(r"C:\Cache\Chrome"), 4096, "Cache", true);
+        assert_eq!(assess_item_risk(Tab::Clean, &cache).level, RiskLevel::Safe);
+
+        let recent_temp = Item::new(
+            PathBuf::from(r"C:\Temp\active"),
+            2048,
+            "Temporaire (activité récente)",
+            false,
+        );
+        assert_eq!(
+            assess_item_risk(Tab::Clean, &recent_temp).level,
+            RiskLevel::Review
+        );
+
+        let huge_temp = Item::new(
+            PathBuf::from(r"C:\Temp\huge.tmp"),
+            5 * 1024 * 1024 * 1024,
+            "Temporaire",
+            true,
+        );
+        assert_eq!(
+            assess_item_risk(Tab::Clean, &huge_temp).level,
+            RiskLevel::Caution
+        );
+    }
+
+    #[test]
+    fn test_assess_item_risk_duplicates_and_shred() {
+        let dup_copy = Item::new(
+            PathBuf::from(r"C:\Data\photo_copie.jpg"),
+            1024,
+            "Groupe 1 : copie",
+            true,
+        );
+        assert_eq!(
+            assess_item_risk(Tab::Duplicates, &dup_copy).level,
+            RiskLevel::Safe
+        );
+
+        let dup_keep = Item::new(
+            PathBuf::from(r"C:\Data\photo.jpg"),
+            1024,
+            "Groupe 1 : à garder",
+            false,
+        );
+        assert_eq!(
+            assess_item_risk(Tab::Duplicates, &dup_keep).level,
+            RiskLevel::Caution
+        );
+
+        let shred_item = Item::new(PathBuf::from(r"C:\Temp\a.tmp"), 100, "À détruire", true);
+        assert_eq!(
+            assess_item_risk(Tab::Shred, &shred_item).level,
+            RiskLevel::Caution
+        );
+    }
+
+    #[test]
+    fn test_assess_item_risk_extensions_and_folders() {
+        let dll = Item::new(PathBuf::from(r"C:\App\lib.dll"), 100, "Gros fichier", false);
+        assert_eq!(assess_item_risk(Tab::Big, &dll).level, RiskLevel::Caution);
+
+        let sqlite = Item::new(
+            PathBuf::from(r"C:\App\data.sqlite"),
+            100,
+            "Gros fichier",
+            false,
+        );
+        assert_eq!(
+            assess_item_risk(Tab::Big, &sqlite).level,
+            RiskLevel::Caution
+        );
+
+        let exe_app = Item::new(PathBuf::from(r"C:\Apps\tool.exe"), 100, "Fichier", false);
+        assert_eq!(
+            assess_item_risk(Tab::Disk, &exe_app).level,
+            RiskLevel::Caution
+        );
+
+        let folder = Item::new(PathBuf::from(r"C:\Docs\Projets"), 5000, "Dossier", false);
+        assert_eq!(
+            assess_item_risk(Tab::Disk, &folder).level,
+            RiskLevel::Caution
+        );
+
+        let exe_dl = Item::new(
+            PathBuf::from(r"C:\Users\simon\Downloads\setup.exe"),
+            100,
+            "Gros fichier",
+            false,
+        );
+        assert_eq!(assess_item_risk(Tab::Big, &exe_dl).level, RiskLevel::Review);
+
+        let mp4 = Item::new(
+            PathBuf::from(r"C:\Videos\film.mp4"),
+            100,
+            "Gros fichier",
+            false,
+        );
+        assert_eq!(assess_item_risk(Tab::Big, &mp4).level, RiskLevel::Review);
+
+        let pdf = Item::new(
+            PathBuf::from(r"C:\Docs\rapport.pdf"),
+            100,
+            "365 jours",
+            false,
+        );
+        assert_eq!(assess_item_risk(Tab::Old, &pdf).level, RiskLevel::Review);
+
+        let node_mod = Item::new(
+            PathBuf::from(r"C:\Code\app\node_modules"),
+            100,
+            "node_modules",
+            false,
+        );
+        assert_eq!(
+            assess_item_risk(Tab::Dev, &node_mod).level,
+            RiskLevel::Review
+        );
+
+        let tmp_file = Item::new(PathBuf::from(r"C:\Work\a.tmp"), 100, "365 jours", false);
+        assert_eq!(assess_item_risk(Tab::Old, &tmp_file).level, RiskLevel::Safe);
+
+        let log_file = Item::new(PathBuf::from(r"C:\Work\a.log"), 100, "Fichier", false);
+        assert_eq!(
+            assess_item_risk(Tab::Disk, &log_file).level,
+            RiskLevel::Safe
+        );
+
+        let partial_dl = Item::new(
+            PathBuf::from(r"C:\Downloads\a.crdownload"),
+            100,
+            "Gros fichier",
+            false,
+        );
+        assert_eq!(
+            assess_item_risk(Tab::Big, &partial_dl).level,
+            RiskLevel::Safe
+        );
+
+        let broken_link = Item::new(PathBuf::from(r"C:\Docs\link"), 0, "Lien cassé", false);
+        assert_eq!(
+            assess_item_risk(Tab::Empty, &broken_link).level,
+            RiskLevel::Safe
+        );
+
+        let pycache = Item::new(
+            PathBuf::from(r"C:\Code\__pycache__"),
+            100,
+            "__pycache__",
+            false,
+        );
+        assert_eq!(assess_item_risk(Tab::Dev, &pycache).level, RiskLevel::Safe);
+
+        let dot_keep = Item::new(PathBuf::from(r"C:\Code\.gitkeep"), 0, "Fichier vide", false);
+        assert_eq!(
+            assess_item_risk(Tab::Empty, &dot_keep).level,
+            RiskLevel::Review
+        );
     }
 }
