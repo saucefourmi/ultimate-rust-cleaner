@@ -596,7 +596,7 @@ impl CleanerApp {
 
                         // Bouton thème compact (soleil / lune)
                         let tip = match self.config.theme {
-                            ThemeMode::Dark => "Passer en thème clair",
+                            ThemeMode::Dark | ThemeMode::System => "Passer en thème clair",
                             ThemeMode::Light => "Passer en thème sombre",
                         };
                         let (theme_rect, theme_resp) =
@@ -620,7 +620,7 @@ impl CleanerApp {
                         );
                         if theme_resp.on_hover_text(tip).clicked() {
                             self.config.theme = match self.config.theme {
-                                ThemeMode::Dark => ThemeMode::Light,
+                                ThemeMode::Dark | ThemeMode::System => ThemeMode::Light,
                                 ThemeMode::Light => ThemeMode::Dark,
                             };
                             apply_theme(ctx, self.config.theme);

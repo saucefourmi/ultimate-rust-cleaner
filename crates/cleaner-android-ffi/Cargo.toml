@@ -1,0 +1,12 @@
+[package]
+name = "cleaner-android-ffi"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "cleaner_android_ffi"
+
+[dependencies]
+cleaner-core = { path = "../cleaner-core" }
+uniffi = "0.28"

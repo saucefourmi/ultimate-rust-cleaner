@@ -5,6 +5,7 @@ mod actions;
 mod config;
 mod models;
 mod organize;
+mod platform;
 mod safety;
 mod scanners;
 mod similar_photos;

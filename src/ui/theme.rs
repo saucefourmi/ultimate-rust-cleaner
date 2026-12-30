@@ -36,7 +36,7 @@ impl Palette {
     pub fn for_mode(mode: ThemeMode) -> Self {
         match mode {
             // Thème éditorial Claude Code Dark : charbon chaud mat + terracotta + ivoire doux.
-            ThemeMode::Dark => Self {
+            ThemeMode::Dark | ThemeMode::System => Self {
                 bg: Color32::from_rgb(0x18, 0x17, 0x16),
                 sidebar: Color32::from_rgb(0x26, 0x24, 0x21),
                 card: Color32::from_rgb(0x26, 0x24, 0x21),
@@ -145,7 +145,7 @@ pub fn configure_fonts(ctx: &egui::Context) {
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     let p = Palette::for_mode(mode);
     let mut visuals = match mode {
-        ThemeMode::Dark => egui::Visuals::dark(),
+        ThemeMode::Dark | ThemeMode::System => egui::Visuals::dark(),
         ThemeMode::Light => egui::Visuals::light(),
     };
     visuals.window_fill = Color32::from_rgba_unmultiplied(p.card.r(), p.card.g(), p.card.b(), 247);
@@ -320,7 +320,7 @@ pub fn draw_theme_icon(painter: &Painter, c: Pos2, mode: ThemeMode, color: Color
     let stroke = Stroke::new(1.4_f32, color);
     match mode {
         // En mode sombre, propose un soleil pour passer en mode clair.
-        ThemeMode::Dark => {
+        ThemeMode::Dark | ThemeMode::System => {
             painter.circle_stroke(c, 3.2, stroke);
             for angle_deg in (0..360).step_by(45) {
                 let rad = (angle_deg as f32).to_radians();

@@ -1,6 +1,14 @@
 # Dossier de compilation Rust (Cargo.lock est volontairement conservé)
 /target/
 
+# Android / Gradle build outputs
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/jniLibs/
+/android/.idea/
+
 # Fichiers temporaires système / éditeurs
 .DS_Store
 Thumbs.db

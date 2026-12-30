@@ -1,15 +1,24 @@
 # UltimateRustCleaner
 
-Application de bureau écrite en **Rust** (`eframe` / `egui`) pour analyser, nettoyer et ranger vos fichiers sous Windows en toute sécurité. **100 % locale** : aucun envoi de données sur Internet et aucun « booster de RAM ».
+Application **Windows** (`eframe` / `egui`) et **Android** (Kotlin / Jetpack Compose + cœur Rust partagé `cleaner-core` via `UniFFI`) pour analyser, nettoyer et ranger vos fichiers en toute sécurité. **100 % locale et hors ligne** : aucun envoi de données sur Internet, aucune permission `INTERNET` sur Android et aucun « booster de RAM ».
 
-## Téléchargement (Windows)
+## Téléchargement (Windows & Android)
 
-Rendez-vous sur la page des **[Releases GitHub](https://github.com/saucefourmi/ultimate-rust-cleaner/releases/latest)** et téléchargez le fichier de votre choix :
+Rendez-vous sur la page des **[Releases GitHub](https://github.com/saucefourmi/ultimate-rust-cleaner/releases/latest)** (ou l'onglet **Actions → Build Android APK** pour les builds en cours) et téléchargez le fichier correspondant à votre appareil :
 
-- **`UltimateRustCleaner-Setup.exe`** *(Recommandé)* : installeur Windows guidé en français (installation dans Windows, raccourcis Menu Démarrer et Bureau, désinstallation propre depuis les Paramètres Windows).
-- **`UltimateRustCleaner-Windows.zip`** *(Version portable)* : archive sans installation — décompressez le dossier puis lancez `UltimateRustCleaner.exe`.
+- **`UltimateRustCleaner-Setup.exe`** *(Windows — Recommandé)* : installeur Windows guidé en français (Menu Démarrer, Bureau, désinstallation propre).
+- **`UltimateRustCleaner-Windows.zip`** *(Windows — Portable)* : archive sans installation — décompressez puis lancez `UltimateRustCleaner.exe`.
+- **`UltimateRustCleaner-Android.apk`** *(Android 8.0+)* : application native Kotlin/Compose partageant le même moteur Rust (`blake3`, `dHash`, rangement/undo, garde-fous). Activez l'installation depuis sources inconnues si demandé, puis accordez l'autorisation *Accès à tous les fichiers* au premier lancement.
 
 > **Note Windows SmartScreen** : comme l'application n'est pas signée numériquement, Windows peut afficher un avertissement *« Windows a protégé votre ordinateur »*. Cliquez sur **Informations complémentaires** puis **Exécuter quand même**.
+
+## Version Android (spécificités)
+
+- **100 % hors ligne** : le manifeste Android ne déclare aucune permission `INTERNET`.
+- **Interface mobile native** : navigation tactile à 5 onglets (*Accueil*, *Nettoyer*, *Médias*, *Disque*, *Réglages*), thème *Claude Code Dark* / *Parchemin* / *Système*, confirmations en feuilles modales et service de premier plan pour les analyses longues.
+- **Corbeille locale intégrée** : les éléments supprimés sont isolés dans `.UltimateCleanerTrash` (masqué de la galerie via `.nomedia`), restaurables en un clic ou vidables définitivement avec double confirmation.
+- **Nettoyage adapté Android** : repère les téléchargements incomplets, journaux, caches `.thumbnails`, fichiers temporaires et installateurs `.apk` oubliés dans `Download`, tout en protégeant automatiquement `/system`, `Android/data`, `Android/obb` et vos exclusions.
+- **Build APK automatique** : le workflow [android-apk.yml](.github/workflows/android-apk.yml) compile les bibliothèques natives Rust (`arm64-v8a` + `armeabi-v7a` via `cargo-ndk`), génère les bindings Kotlin UniFFI et produit `UltimateRustCleaner-Android.apk` (en artifact sur chaque push `main` ou via *Run workflow*, et attaché aux Releases sur tag `v*`).
 
 ## Fonctionnalités
 

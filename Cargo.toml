@@ -1,10 +1,19 @@
+[workspace]
+members = [
+    ".",
+    "crates/cleaner-core",
+    "crates/cleaner-android-ffi",
+    "crates/uniffi-bindgen",
+]
+resolver = "3"
+
 [package]
 name = "ultimate_rust_cleaner"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-blake3 = "1"
+cleaner-core = { path = "crates/cleaner-core" }
 chrono = "0.4"
 dirs = "5"
 eframe = "0.29"
@@ -15,4 +24,3 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.33"
 trash = "5"
-walkdir = "2"
